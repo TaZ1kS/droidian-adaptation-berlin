@@ -1,0 +1,11 @@
+/berlin/halium-kernel/
+/berlin/images/
+/berlin/probe/bin/
+/berlin/probe/ut/
+/berlin/probe/lib/firmware/
+/berlin/probe/*.ko
+/droidian/rootfs-api33.zip
+/droidian/logs/
+/kernel-berlin/
+__pycache__/
+*.pyc
