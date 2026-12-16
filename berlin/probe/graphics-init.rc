@@ -1,0 +1,67 @@
+on early-init
+    write /dev/kmsg BERLIN_GRAPHICS_EARLY_INIT
+    setprop ro.vndk.version 33
+    exec -- /system/bin/linkerconfig --target /linkerconfig
+    setprop debug.sf.disable_backpressure 1
+    setprop debug.hwc.force_gpu 1
+    setprop vendor.display.enable_default_color_mode 1
+    setprop ro.cold_boot_done true
+    start logd
+    start test-servicemanager
+    start test-vndservicemanager
+    start test-hwservicemanager
+
+on property:hwservicemanager.ready=true
+    start test-allocator
+    start test-composer
+    start test-droidian
+
+on init
+    write /dev/kmsg BERLIN_GRAPHICS_INIT
+    start test-display-log
+    start test-allocator
+    start test-composer
+
+service logd /system/bin/logd
+    socket logd stream 0666 logd logd
+    socket logdr seqpacket 0666 logd logd
+    socket logdw dgram+passcred 0222 logd logd
+    disabled
+
+service test-servicemanager /system/bin/servicemanager
+    disabled
+
+service test-vndservicemanager /system/bin/servicemanager /dev/vndbinder
+    disabled
+
+service test-hwservicemanager /system/bin/hwservicemanager
+    disabled
+
+service test-allocator /vendor/bin/hw/vendor.qti.hardware.display.allocator-service
+    stdio_to_kmsg
+    setenv LD_PRELOAD /vendor/lib64/libc++.so
+    disabled
+
+service test-composer /vendor/bin/hw/vendor.qti.hardware.display.composer-service
+    stdio_to_kmsg
+    setenv LD_PRELOAD /vendor/lib64/libc++.so
+    socket pps stream 0660 system system
+    disabled
+
+service test-report /system/bin/sh /graphics-report.sh
+    oneshot
+    disabled
+
+service test-display-log /system/bin/sh /berlin-display-log.sh
+    stdio_to_kmsg
+    oneshot
+    disabled
+
+service test-droidian /system/bin/sh /start-droidian.sh
+    oneshot
+    disabled
+
+service test-swcodec /apex/com.android.media.swcodec/bin/mediaswcodec
+    interface android.hardware.media.c2@1.0::IComponentStore software
+    setenv LD_PRELOAD /vendor/lib64/libc++.so
+    disabled

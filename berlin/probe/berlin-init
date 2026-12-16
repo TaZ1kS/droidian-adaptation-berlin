@@ -1,0 +1,64 @@
+#!/bin/busybox sh
+export PATH=/bin
+/bin/busybox mount -t proc proc /proc
+/bin/busybox --install -s /bin
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /dev
+mknod /dev/null c 1 3
+mknod /dev/kmsg c 1 11
+mark() {
+    printf 'berlin-ram-probe: %s\n' "$1" > /dev/kmsg
+    if [ -c /dev/pmsg0 ]; then
+        printf 'berlin-ram-probe: %s\n' "$1" > /dev/pmsg0
+    fi
+}
+
+if [ -r /sys/class/misc/pmsg0/dev ]; then
+    IFS=: read -r major minor < /sys/class/misc/pmsg0/dev
+    mknod /dev/pmsg0 c "$major" "$minor"
+fi
+mark 'init started'
+
+mount -t configfs configfs /config || {
+    mark 'configfs mount failed'
+    while :; do sleep 5; done
+}
+for module in mmi_annotate mmi_info bm_adsp_ulog mmi_charger qti_glink_charger; do
+    insmod "/lib/modules/$module.ko" 2>/dev/kmsg
+done
+mark 'waiting for USB device controller'
+while true; do
+    set -- /sys/class/udc/a600000.dwc3
+    [ -e "$1" ] && break
+    sleep 1
+done
+controller=${1##*/}
+mark "found USB controller $controller"
+(
+set -e
+mkdir /config/usb_gadget/berlin
+cd /config/usb_gadget/berlin
+echo 0x0525 > idVendor
+echo 0xa4a7 > idProduct
+mkdir strings/0x409 configs/c.1 functions/acm.console
+echo 'Berlin temporary boot' > strings/0x409/product
+echo 'berlin-ram-probe' > strings/0x409/serialnumber
+ln -s functions/acm.console configs/c.1/
+echo "$controller" > UDC
+echo device > /sys/class/usb_role/a600000.ssusb-role-switch/role
+) || {
+    mark 'USB gadget setup failed'
+    while :; do sleep 5; done
+}
+mark 'USB gadget bound'
+while [ ! -r /sys/class/tty/ttyGS0/dev ]; do sleep 1; done
+IFS=: read -r major minor < /sys/class/tty/ttyGS0/dev
+mknod /dev/ttyGS0 c "$major" "$minor"
+stty -F /dev/ttyGS0 -echo -echoctl
+while true; do
+    if read -r hello < /dev/ttyGS0 && [ "$hello" = BERLIN_CONNECT ]; then
+        setsid sh -c 'exec sh -i </dev/ttyGS0 >/dev/ttyGS0 2>&1' || sleep 1
+    else
+        sleep 1
+    fi
+done

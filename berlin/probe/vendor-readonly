@@ -1,0 +1,43 @@
+#!/bin/busybox sh
+set -eu
+export PATH=/bin
+grep -Eq '(^| )androidboot.slot_suffix=_a( |$)' /proc/cmdline
+for entry in /sys/class/block/*; do
+    if grep -qx 'PARTNAME=super' "$entry/uevent"; then
+        super="$entry"
+        break
+    fi
+done
+test -n "${super:-}"
+test "$(cat "$super/size")" -eq 27918336
+IFS=: read -r major minor < "$super/dev"
+rm -f /dev/berlin-super
+mknod /dev/berlin-super b "$major" "$minor"
+mkdir -p /dev/mapper /vendor-test
+rm -f /dev/mapper/control
+mknod /dev/mapper/control c 10 236
+lib=/ut/usr/lib/aarch64-linux-gnu
+dm() {
+    "$lib/ld-linux-aarch64.so.1" --library-path "$lib" /ut/usr/sbin/dmsetup "$@"
+}
+dm remove --noudevsync berlin-vendor 2>/dev/null || :
+rm -f /dev/berlin-vendor
+dm create berlin-vendor --readonly --noudevsync --table "0 1467168 linear $major:$minor 11080448"
+for entry in /sys/class/block/dm-*; do
+    if [ "$(cat "$entry/dm/name")" = berlin-vendor ]; then
+        test "$(cat "$entry/ro")" -eq 1
+        IFS=: read -r major minor < "$entry/dev"
+        mknod /dev/berlin-vendor b "$major" "$minor"
+        break
+    fi
+done
+mount -t ext4 -o ro,noload /dev/berlin-vendor /vendor-test
+grep ' /vendor-test ' /proc/mounts
+grep -E '^ro.vendor.(build.version.sdk|api_level)=' /vendor-test/build.prop
+ls /vendor-test/lib64/egl
+find /vendor-test/bin/hw -name '*composer*'
+test "$(cat /sys/class/block/"${entry##*/}"/ro)" -eq 1
+[ "${1:-}" != keep ] || exit 0
+umount /vendor-test
+dm remove --noudevsync berlin-vendor
+echo VENDOR_READONLY_OK
