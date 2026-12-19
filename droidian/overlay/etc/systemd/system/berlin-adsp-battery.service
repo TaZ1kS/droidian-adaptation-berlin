@@ -1,0 +1,11 @@
+[Unit]
+Description=Hold ADSP online for PMIC battery reporting
+Before=upower.service
+[Service]
+Type=simple
+ExecStartPre=/bin/sh -ec 'p=/sys/bus/msm_subsys/devices/subsys3; test "$(cat "$p/name")" = adsp; echo related > "$p/restart_level"; test "$(cat "$p/restart_level")" = RELATED; n=$(cat /sys/class/subsys/subsys_adsp/dev); case "$n" in *:*) ;; *) exit 1;; esac; ma=${n%:*}; mi=${n#*:}; if test -e /run/subsys_adsp; then test "$(stat -c "%%t:%%T" /run/subsys_adsp)" = "$(printf "%%x:%%x" "$ma" "$mi")"; else mknod -m 600 /run/subsys_adsp c "$ma" "$mi"; fi'
+ExecStart=/usr/bin/python3 -u -c 'import os,time; fd=os.open("/run/subsys_adsp", os.O_RDONLY); print("ADSP held open", flush=True); time.sleep(315360000)'
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

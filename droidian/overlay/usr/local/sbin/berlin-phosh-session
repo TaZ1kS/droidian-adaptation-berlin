@@ -1,0 +1,8 @@
+#!/bin/sh
+exec >> /tmp/berlin-phoc.log 2>&1
+ulimit -c 131072
+export G_MESSAGES_DEBUG=all
+ini=/usr/share/phosh/phoc.ini
+[ ! -f /etc/phosh/phoc.ini ] || ini=/etc/phosh/phoc.ini
+echo "Starting Phoc with $ini"
+exec env LD_PRELOAD=/usr/local/lib/libberlin_rate.so /usr/bin/phoc -v -S -C "$ini" -E "env -u LD_PRELOAD bash -lc 'exec gnome-session --disable-acceleration-check --session=phosh'"

@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+conf=/etc/default/berlin-rate
+apply=0
+case "${1-}" in --apply) apply=1; shift;; esac
+arg=${1-status}; [ "$#" -eq 0 ] || shift
+[ "$arg" != '=' ] || { arg=${1-}; [ "$#" -eq 0 ] || shift; }
+arg=${arg#=}
+if [ "${1-}" = '=' ]; then shift; arg=${1-}; [ "$#" -eq 0 ] || shift; fi
+if [ "${1-}" = '--apply' ]; then apply=1; shift; fi
+[ "$#" = 0 ] || { echo 'Usage: rate-set {list|status|reset|48|60|90|120|144} [--apply]'; exit 2; }
+case "$arg" in
+ list) echo '48 60 90 120 144 Hz'; exit 0;;
+ status) printf 'Saved: '; sed -n 's/^BERLIN_REFRESH_HZ=//p' "$conf"; awk '/hwcomposer2.c:247.*refresh:/{for(i=1;i<=NF;i++)if($i=="refresh:") v=$(i+1)} END{if(v>0)printf "Phoc: %.2f Hz (vsync %s ns)\n",1000000000/v,v; else print "Phoc: unknown"}' /tmp/berlin-phoc.log; exit 0;;
+ reset) hz=;;
+ 48|60|90|120|144) hz=$arg;;
+ *) echo 'Unsupported rate or command'; exit 2;;
+esac
+[ "$(id -u)" -eq 0 ] || { echo 'Run with sudo to change the setting'; exit 1; }
+tmp=$(mktemp /etc/default/.berlin-rate.XXXXXX); trap 'rm -f "$tmp"' EXIT HUP INT TERM
+printf 'BERLIN_REFRESH_HZ=%s\n' "$hz" > "$tmp"; chmod 644 "$tmp"; mv -f "$tmp" "$conf"; trap - EXIT HUP INT TERM
+printf 'Saved: %s\n' "${hz:-system default}"
+if [ "$apply" -eq 1 ]; then systemctl reset-failed phosh; systemctl restart phosh; else echo 'Takes effect after restarting Phosh: sudo systemctl restart phosh'; fi

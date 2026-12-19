@@ -1,5 +1,6 @@
 #!/bin/busybox sh
 set -eu
+umask 022
 export PATH=/bin
 trap 'status=$?; echo "Berlin init exited with status $status"; exit "$status"' EXIT
 set -x
@@ -165,7 +166,9 @@ done
 # DRM devices appear only after the kernel module has registered them.
 mkdir -p "$root/lib/firmware"
 mount -o bind /lib/firmware "$root/lib/firmware"
-echo /lib/firmware > /sys/module/firmware_class/parameters/path
+if [ ! -e /wifi-v26/ready ]; then
+    echo /lib/firmware > /sys/module/firmware_class/parameters/path
+fi
 insmod /msm_drm.ko || :
 for i in 1 2 3 4 5 6 7 8; do [ -r /sys/class/drm/card0/dev ] && break; sleep 1; done
 for module in sensors_class mmi_relay touchscreen_mmi stmicro_mmi; do insmod "/modules/$module.ko" 2>/dev/kmsg || :; done
@@ -195,6 +198,8 @@ if [ -c "$root/dev/ashmem" ]; then
     printf 'lxc.mount.entry = /dev/ashmem dev/ashmem%s none bind,create=file 0 0\n' "$boot_id" >> "$root/var/lib/lxc/android/config"
 fi
 mount -t devpts devpts "$root/dev/pts" -o gid=5,mode=620,ptmxmode=666
+# libc openpty() opens /dev/ptmx. Use this devpts instance.
+[ -e "$root/dev/ptmx" ] || ln -s pts/ptmx "$root/dev/ptmx"
 mount -t tmpfs tmpfs "$root/dev/shm"
 mount -t tmpfs tmpfs "$root/run"
 mount -t cgroup2 cgroup2 "$root/sys/fs/cgroup" 2>/dev/null || :
@@ -574,4 +579,13 @@ ln -sf /etc/systemd/system/berlin-boot-status.service \
     "$root/etc/systemd/system/multi-user.target.wants/berlin-boot-status.service"
 echo DROIDIAN_SYSTEMD_START > /dev/test-console
 set +x
+if [ -d /wifi-v26 ]; then
+    /wifi-v26/setup.sh "$root"
+fi
+umask 022
+# V29: install reviewed non-secret fixes into this RAM overlay only.
+cp -a /berlin-v29-overlay/. "$root/"
+[ -e "$root/dev/tty" ] || mknod -m 666 "$root/dev/tty" c 5 0
+chroot "$root" /usr/bin/glib-compile-schemas --strict /usr/share/glib-2.0/schemas
+chmod 755 "$root/android/apex" "$root/dev/__properties__" "$root/dev/socket" "$root/dev/input"
 exec chroot "$root" /usr/bin/env -i PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME=/root XDG_RUNTIME_DIR=/run/user/0 SYSTEMD_LOG_TARGET=console SYSTEMD_LOG_COLOR=0 SYSTEMD_LOG_LEVEL=info /usr/lib/systemd/systemd --system --unit=graphical.target

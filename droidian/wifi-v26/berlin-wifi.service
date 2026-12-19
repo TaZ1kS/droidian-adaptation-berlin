@@ -1,0 +1,11 @@
+[Unit]
+Description=Berlin RAM Wi-Fi and modem holder
+After=lxc@android.service
+Requires=lxc@android.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -Bu /usr/lib/berlin/wifi.py
+Restart=no
+StandardOutput=append:/run/berlin-wifi.log
+StandardError=inherit

@@ -1,0 +1,22 @@
+#!/usr/bin/python3
+import subprocess
+import time
+
+previous_radio = None
+last_connection = None
+while True:
+    result = subprocess.run(["nmcli", "-t", "-f", "WIFI", "general"],
+                            capture_output=True, text=True)
+    radio = result.stdout.strip() if result.returncode == 0 else None
+    active = subprocess.run(["nmcli", "-g", "GENERAL.CON-UUID", "device", "show", "wlan0"],
+                            capture_output=True, text=True)
+    if active.returncode == 0 and active.stdout.strip() not in ("", "--"):
+        last_connection = active.stdout.strip()
+    if previous_radio == "disabled" and radio == "enabled":
+        subprocess.run(["nmcli", "device", "set", "wlan0", "autoconnect", "yes"], check=False)
+        if last_connection:
+            subprocess.run(["nmcli", "--wait", "20", "connection", "up", "uuid",
+                            last_connection, "ifname", "wlan0"], check=False)
+    if radio in ("enabled", "disabled"):
+        previous_radio = radio
+    time.sleep(1)

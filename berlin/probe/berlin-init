@@ -24,8 +24,11 @@ mount -t configfs configfs /config || {
     while :; do sleep 5; done
 }
 for module in mmi_annotate mmi_info bm_adsp_ulog mmi_charger qti_glink_charger; do
-    insmod "/lib/modules/$module.ko" 2>/dev/kmsg
+    insmod "/modules/$module.ko" 2>/dev/kmsg
 done
+if [ -x /wifi-v26/firmware.sh ]; then
+    /wifi-v26/firmware.sh && touch /wifi-v26/ready || mark 'Wi-Fi firmware unavailable'
+fi
 mark 'waiting for USB device controller'
 while true; do
     set -- /sys/class/udc/a600000.dwc3

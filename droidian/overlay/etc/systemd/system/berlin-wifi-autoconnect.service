@@ -1,0 +1,9 @@
+[Unit]
+Description=Restore Wi-Fi autoconnect after enabling the radio
+After=NetworkManager.service
+Requires=NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/sbin/berlin-wifi-autoconnect
+Restart=on-failure
+RestartSec=2

@@ -9,3 +9,9 @@
 /kernel-berlin/
 __pycache__/
 *.pyc
+
+# Build and release artifacts
+*.img
+*.zip
+*.cpio.gz
+*.ko
