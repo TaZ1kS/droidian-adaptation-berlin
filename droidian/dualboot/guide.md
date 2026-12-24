@@ -134,6 +134,15 @@
 - У `guard.py` всередині `attach()` створюються RAM-loop аліаси для обох слотів: `fsg_a`/`fsg_b`, `modemst1_a`/`modemst1_b`, `modemst2_a`/`modemst2_b`, `fsc_a`/`fsc_b` → `../../sdd14`, `../../sde12`, `../../sde13`, `../../sde14` (`loop8..11`). Фізичні розділи (`sdd14`, `sdf14`, `sde12..14`, `sde2`) залишаються недоторканими (`w=0`, `sec=0`), а `wifi.py` не змінюється (SHA256-перевірка збережена).
 - Підтверджено на чистому холодному старті слота `_b`: усі **18/18** сервісів `active`, `vendor.rmt_storage: 4 GPT partitions found`, `wlan0 UP` (`metric 600`), `144.00 Hz`, усі EFS-лічильники запису `w=0`.
 
+### GPS на холодному старті (`gps-fix/`)
+`geoclue` стартував раніше за `ModemManager`, через що падав із помилкою `Failed to connect to ModemManager: timed out (service_start_timeout=25000ms)`.
+- Додано drop-in `99-berlin-gps.conf` у `/etc/systemd/system/geoclue.service.d/99-berlin-gps.conf`: `After=ModemManager.service` і `Wants=ModemManager.service`.
+
+### Збереження годинника RTC офлайн (`rtc-fix/`)
+Апаратний `rtc-pm8xxx` (`/sys/class/rtc/rtc0/since_epoch`) є read-only лічильником, який не скидається при вимкненні живлення, але рахує від епохи `1970-04-23`.
+- Скрипт `berlin-rtc.sh` зберігає зміщення `offset = wall_epoch - rtc_epoch` у `/var/lib/berlin-rtc/offset` (атомарно через `tmp` + `mv`) і відновлює системний час UTC до запуску NTP/мережі.
+- Юніти: `berlin-rtc.service` (`WantedBy=sysinit.target`, `restore` на старті та `save` на зупинці) + `berlin-rtc-save.timer` (`OnBootSec=2min`, `OnUnitActiveSec=30min`, захист від жорсткого перезавантаження).
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту

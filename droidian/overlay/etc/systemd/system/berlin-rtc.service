@@ -1,0 +1,15 @@
+[Unit]
+Description=Berlin offline RTC offset restore/save (rtc-pm8xxx)
+DefaultDependencies=no
+After=local-fs.target
+Before=time-sync.target systemd-timesyncd.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/berlin-rtc.sh restore
+ExecStop=/usr/local/bin/berlin-rtc.sh save
+
+[Install]
+WantedBy=sysinit.target

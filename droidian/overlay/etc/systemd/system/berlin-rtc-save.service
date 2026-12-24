@@ -1,0 +1,7 @@
+[Unit]
+Description=Save Berlin RTC offset to disk
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/berlin-rtc.sh save
