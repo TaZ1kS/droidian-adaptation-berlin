@@ -12,14 +12,14 @@
   - `gps/README.md`
   - `bt/README.md`
 - Безпека розділів: `PARTITION-SAFETY.md`
-- Публічний GitHub-репозиторій: [`droidian-adaptation-berlin`](https://github.com/TaZ1kS/droidian-adaptation-berlin) (`TaZ1kS/droidian-adaptation-berlin`)
+- Публічний GitHub-репозиторій: `droidian-adaptation-berlin` (`TaZ1kS/droidian-adaptation-berlin`)
 
 ---
 
 ## 1. Архітектура RW Dual-Boot
 
 ### Образ завантаження: `berlin-dualboot-rw.img`
-Збирається скриптом [`patch-boot-rw-rootfs.py`](./patch-boot-rw-rootfs.py) на базі `berlin-dualboot-ipa-return.img` (еталон залишається недоторканим).
+Збирається скриптом `patch-boot-rw-rootfs.py` на базі `berlin-dualboot-ipa-return.img` (еталон залишається недоторканим).
 
 Основні зміни в `initramfs` (`test-droidian-init.sh` та `wifi-v26/setup.sh`):
 1. **Монтування `userdata` (`sde27`, `f2fs`) у `rw`:** `rw,nodev,nosuid,noexec`.
@@ -36,7 +36,7 @@
 
 ### Образ кореня: `/data/linux/root_image.img` (32 GiB `ext4`)
 - База: `v32` (`rootfs-api33.zip`), розширений до `32G` (`truncate` + `e2fsck -fy` + `resize2fs`).
-- Патч образу: [`inject-root-image.py`](./inject-root-image.py) + пакет `berlin-fix_0.1_arm64.deb` ([`build-dev-fixes.py`](./build-dev-fixes.py)).
+- Патч образу: `inject-root-image.py` + пакет `berlin-fix_0.1_arm64.deb` (`build.py`).
 - **`/usr/lib/berlin-guard/guard.py` (Варіант 2):** `sde27` (`userdata`) знаходиться на фізичному диску `sde`, тому `guard.py` перевіряє `w=0` на дисках `abcf` та `ro=1` на `sdd`, `sde2` (`persist`) і всіх EFS-розділах (`sdd14`, `sde12`, `sde13`, `sde14`), не вимагаючи `ro=1` для всього `sde`.
 - **`berlin-mm-gps.py` (`99-berlin-zz-gps.conf`):** аналогічно виключено весь диск `sde` з `PROTECTED_DISKS` та `ALL_LUNS`, але збережено сувору перевірку `ro=1 w=0 sec=0` для `sdd14`, `sde12`, `sde13`, `sde14`, `sde2` і `sdd`. Ім'я drop-in `99-berlin-zz-gps.conf` обрано так, щоб перекривати старий `99-berlin-mm.conf` із `v32`.
 
@@ -44,7 +44,7 @@
 
 ## 2. Консоль налагодження
 
-- Скрипт: [`console-sync-fixed.py`](./console-sync-fixed.py)
+- Скрипт: `console-sync-fixed.py`
 - Підключається **виключно** до Berlin CDC ACM (`0525:a4a7`, serial `berlin-ram-probe`), не чіпаючи сторонній `/dev/ttyACM0`.
 - Перед синхронізацією надсилає `BERLIN_CONNECT\n` і відновлює налаштування `ttyGS0`.
 - Перед кожною командою перевіряє інваріант EFS (`sdd14`, `sde12`, `sde13`, `sde14`: `writes=0`, `sectors=0`).
@@ -55,7 +55,7 @@
 
 Активні юніти після холодного старту:
 - `berlin-bt-setup.service` (+ drop-in `berlin-bt-setup.service.d/10-startup-retry.conf`: `StartLimitIntervalSec=0`, `After=berlin-audio-early.service`, `Restart=on-failure`, `RestartSec=5s`) — `berlin-bt-setup.sh` чекає появи `/system/bin/init second_stage` до `30 с` (крок `0.5 с`, щоб не зривати `Requires=` для `berlin-bt-persistent` і `bluebinder` на старті), завантажує `hci_vhci.ko`, прокидає `btpower`/`btfmslim`/`ttyHS0`, монтує прошивки з `sdd16` (`bluetooth_a`) read-only у tmpfs, записує `berlin-bluetooth.xml`, робить `rfkill unblock bluetooth`.
-- `berlin-bt-persistent.service` (`berlin-bt-persistent.service`) — запускає `android.hardware.bluetooth@1.0-service-qti` через `berlin-bt-hal.sh`. Встановлено `StartLimitIntervalSec=0`, `Restart=always`, `RestartSec=0.2`, а в `berlin-bt-hal.sh` перед запуском HAL виставляється `persist.vendor.service.bdroid.sibs false`.
+- `berlin-bt-persistent.service` (копія в `power-fix/`) — запускає `android.hardware.bluetooth@1.0-service-qti` через `berlin-bt-hal.sh`. Встановлено `StartLimitIntervalSec=0`, `Restart=always`, `RestartSec=0.2`, а в `berlin-bt-hal.sh` перед запуском HAL виставляється `persist.vendor.service.bdroid.sibs false`.
 - `bluebinder.service.d/99-berlin-bt.conf` — залежить від `berlin-bt-persistent.service`, вимикає стандартні `ExecStartPre`/`ExecStartPost`.
 - `bluetooth.service` (`bluetoothd`) — піднімає `hci0` (`UP RUNNING PSCAN`, `Powered: yes`, `PowerState: on`).
 - PulseAudio автоматично завантажує `module-bluetooth-policy`, `module-bluetooth-discover`, `module-bluez5-discover`.
@@ -109,7 +109,7 @@
 1. `yupik_ipa_fws.mdt` зависав у sysfs fallback до `t=61.07 с`, через що `berlin-netmgrd` 5 разів падав і піднімався аж на `65.43 с`.
 2. `cs35l41-dsp1-spk-prot.wmfw` зависав у 60-секундному fallback, блокуючи `pulseaudio` (`berlin-audio-persist.service`: `71.48 с`, готовий на `79.67 с`).
 
-Закріплені фікси в [`fast-boot/`](./fast-boot/) (`SHA256SUMS`):
+Закріплені фікси в `fast-boot/` (`SHA256SUMS`):
 - `berlin-fast-boot.service` + `berlin-fast-boot.sh`: знижує `/sys/class/firmware/timeout` до `5`, скасовує завислі ранні fallback-запити (`echo -1 > /sys/class/firmware/*/loading`) і створює symlink-и `cs35l41-dsp1-spk-*.{wmfw,bin}` у `/lib/firmware`.
 - Оптимізований `berlin-netmgrd.sh`: чекає появи вузлів `ipa*` до `15 с` (крок `0.5 с`) замість миттєвого `exit 1`, скорочено паузи `sleep` (`3 → 0.5 с`, `1 → 0.3 с`).
 
@@ -162,12 +162,18 @@
 
 ### Нативні GNOME Settings: частота екрана (`rate-set`) і розділ `zPuPe special` (`slot-switch/`, `settings-fix/`)
 - `berlin-slot-switch` (`/usr/local/sbin/berlin-slot-switch`):
-  - Підкоманди: `status [--json]`, `switch <a|b> [--dry-run|--apply] [--reboot]`, `mark-successful [--dry-run|--apply]`.
-  - Безпека: ексклюзивний lock (`/run/berlin-slot-switch.lock`), повна валідація primary + backup GPT (CRC32 + байтове порівняння масивів записів), перевірка нульового перетину з усіма розділами (включно з EFS), вирівняний LBA-запис (`4096 B`) через `write_all()`, резервна копія GPT у `/var/lib/berlin-slot-switch/`, пропуск `fsg_a`/`fsg_b`, збереження біта `0x1000` і XBL-бітів `0xC0`, тимчасовий `BLKROSET=0` → запис → `BLKROSET=1` на `sdd`, і запис/перевірка `bBootLunEn` через `/sys/class/bsg/ufs-bsg0` (`SG_IO v4`).
+  - Підкоманди: `status [--json]`, `switch <a|b> [--dry-run|--apply] [--force] [--reboot]`, `mark-successful [--dry-run|--apply]`.
+  - Реалізує точний алгоритм Qualcomm/Motorola UFS A/B (перевірено за дизасемблюванням `/android/vendor/bin/hw/android.hardware.boot-service.qti` [`libboot_control_qti`], `MotoBootModule.efi` [`MbmPkg/Core/Library/AbLib/ab.c`], `linux-msm/qbootctl` та логами завантажувача з `logfs`/`sde15`):
+    - **Чому простий запис бітів атрибутів викликав бутлуп:** на Qualcomm/Motorola UFS другий етап завантажувача (`XBL`/`SBL1`) шукає `shrm`, `aop`, `devcfg`, `tz`, `cpucp`, `hyp`, `abl` **за 16-байтним `TYPE_GUID` у GPT** ще до запуску `MotoBootModule.efi`. На неактивному слоті всі 22 не-XBL A/B розділи мають заглушку `INACTIVE_TYPE_GUID` (`77036cd4-03d5-42bb-8ed1-37e5a88baa34`), а на активному — свої справжні `TYPE_GUID`. Якщо перемкнути лише `AB_FLAG` і `bBootLunEn` без обміну `TYPE_GUID`, `PBL` вантажить `xbl` з нового слота, а `SBL1` підтягує `shrm/aop/tz/hyp/abl` зі старого (`slot: _a/_b` → `Mismatching bootloader components`), після чого `MotoBootModule.efi` списує 7 спроб до авто-відновлення `AutoRecoverFromNonBootableAbSlot` (`SwapMultiSlotsGUID`).
+    - **Обмін `TYPE_GUID` + `AB_FLAG` (`UPDATE_SLOT`):** для всіх 22 не-XBL пар (`shrm_a/b` на `sdb`↔`sdc` та всіх 21 `*_a/*_b` пар `aop..dtbo` включно з GPT-записом `fsg_a/b` на `sdd`↔`sdf`, без жодного запису в LBA даних розділів) обмінюються байти `[0:16]` (`active_guid` ↔ `77036cd4-03d5-42bb-8ed1-37e5a88baa34`), на цільовому слоті байт `54` (`AB_FLAG`) виставляється в `0x3F` (`AB_SLOT_ACTIVE_VAL`: `prio=3, active=1, tries=7, successful=0, unbootable=0`, зберігаючи байт `55` `0x10`/`0x00`), а на неактивному слоті скидається біт `0x04` (`&= ~0x04`).
+    - **Обробка `xbl` / `xbl_config`:** їхні `TYPE_GUID` однакові на обох слотах і не обмінюються; перемикається лише біт `0x04` (`0x10c4` активний / `0x10c0` неактивний, ідентично до `fastboot set_active`), а активний LUN задається через `bBootLunEn` (`1` = `_a`/`LUN1`, `2` = `_b`/`LUN2`).
+  - Безпека: ексклюзивний lock (`/run/berlin-slot-switch.lock`), повна валідація primary + backup GPT (CRC32 + байтове порівняння масивів записів), сувора перевірка незмінності байтів `[16:54]` і `[55:128]` кожного запису та нульового перетину з усіма розділами (особливо EFS `sdd14`/`sdf14`), попередня перевірка читання `/sys/class/bsg/ufs-bsg0` до запису GPT, резервні копії GPT у `/var/lib/berlin-slot-switch/gpt-backup-<disk>.bin` (`fsync`), тимчасовий `BLKROSET=0` → запис → `BLKROSET=1` на `sdd`, а також автоматичний відкат усіх змінених GPT у разі помилки запису `bBootLunEn`.
+- `berlin-boot-success.service` (`/etc/systemd/system/berlin-boot-success.service`):
+  - Запускається після успішного старту `phosh.service` і викликає `berlin-slot-switch mark-successful --apply`, виставляючи біт `AB_PARTITION_ATTR_BOOT_SUCCESSFUL` (`0x40`) на всіх 22 A/B розділах поточного активного слота (запобігає відкату слота завантажувачем після 7 перезавантажень Droidian; на наступних завантаженнях працює в режимі 0 записів).
 - Polkit `org.berlin.zpupe.policy`: дозволяє активній локальній сесії запускати `/usr/local/bin/rate-set` та `/usr/local/sbin/berlin-slot-switch` через `pkexec`.
 - Патч `zpupe-gnome-control-center.patch` для Droidian `gnome-control-center` (`64a9027`, гілка `group/101/updates`):
   - У **Displays**: вибір частоти `48/60/90/120/144 Hz` через `pkexec /usr/local/bin/rate-set <hz> --apply` із діалогом підтвердження.
-  - Новий розділ **`zPuPe special`**: показує активний слот (`A`/`B` + `boot_lun_enabled`) та перемикає слот із підтвердженням і перезавантаженням.
+  - Новий розділ **`zPuPe special` → `A/B Switching`** (між `Bluetooth` та `Appearance`): показує активний слот (`A`/`B` + `boot_lun_enabled`) та перемикає слот із підтвердженням (без авто-ребута, з ручним перезавантаженням).
 
 ---
 

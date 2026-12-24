@@ -1,0 +1,13 @@
+[Unit]
+Description=Mark active A/B boot slot successful after Phosh startup (berlin)
+After=phosh.service berlin-efs-guard.service
+Requires=phosh.service
+ConditionPathExists=/usr/local/sbin/berlin-slot-switch
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/berlin-slot-switch mark-successful --apply
+
+[Install]
+WantedBy=graphical.target
