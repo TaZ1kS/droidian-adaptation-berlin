@@ -1,0 +1,8 @@
+# Disable screen-off governor switching to powersave and service freezing on Berlin,
+# and preserve all existing exclusions while also excluding gvfs* and critical berlin-* units.
+[org.adishatz.Mps]
+screen-off-power-saving=false
+suspend-services=false
+bluetooth-power-saving=false
+suspend-user-services-blacklist=['dbus.service', 'calls-daemon.service', 'sm.puri.Phosh.service', 'mobi.phosh.Shell.service', 'gnome-session-manager@phosh.service', 'pulseaudio.service', 'mobile-power-saver.service', 'org.gnome.SettingsDaemon.Power.service', 'org.gnome.SettingsDaemon.ScreensaverProxy.service', 'dconf.service', 'audiosystem-passthrough.service', 'headphone-manager.service', 'xdg-document-portal.service', 'xdg-desktop-portal.service', 'gvfs-daemon.service', 'gvfs-udisks2-volume-monitor.service', 'gvfs-mtp-volume-monitor.service', 'gvfs-gphoto2-volume-monitor.service', 'gvfs-afc-volume-monitor.service', 'gvfs-goa-volume-monitor.service', 'gvfs-metadata.service']
+suspend-system-services-blacklist=['dbus.service', 'systemd-resolved.service', 'systemd-timesyncd.service', 'systemd-udevd.service', 'systemd-journald.service', 'systemd-logind.service', 'ofono.service', 'NetworkManager.service', 'ModemManager.service', 'NetworkManager-dispatcher.service', 'wpa_supplicant.service', 'phosh.service', 'ssh.service', 'sensorfwd.service', 'iio-sensor-proxy.service', 'battery-input-manager.service', 'berlin-haptics-ff.service', 'berlin-bt-setup.service', 'berlin-bt-persistent.service', 'berlin-camera.service', 'berlin-audio-persist.service', 'berlin-netmgrd.service', 'berlin-efs-guard.service', 'berlin-persist-shadow.service', 'lxc@android.service', 'geoclue.service']

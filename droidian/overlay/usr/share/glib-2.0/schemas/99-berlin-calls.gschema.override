@@ -1,0 +1,2 @@
+[org.gnome.Calls]
+autoload-plugins=['mm', 'sip']
