@@ -194,10 +194,10 @@ index 8ec51ce..a65b004 100644
  
 diff --git i/panels/zpupe-special/cc-zpupe-special-panel.c w/panels/zpupe-special/cc-zpupe-special-panel.c
 new file mode 100644
-index 0000000..9f3c71f
+index 0000000..54919e5
 --- /dev/null
 +++ w/panels/zpupe-special/cc-zpupe-special-panel.c
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,263 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +
 +#include <config.h>
@@ -345,6 +345,8 @@ index 0000000..9f3c71f
 +    }
 +
 +  refresh_slot_status (self);
++  show_error_dialog (self, "Slot switched",
++                     "Boot slot updated. Reboot the device manually to boot into the selected slot.");
 +}
 +
 +static void
@@ -366,7 +368,6 @@ index 0000000..9f3c71f
 +                           "switch",
 +                           self->target_slot,
 +                           "--apply",
-+                           "--reboot",
 +                           NULL);
 +  if (proc == NULL)
 +    {
@@ -399,15 +400,15 @@ index 0000000..9f3c71f
 +  if (self->target_slot == NULL)
 +    return;
 +
-+  heading = g_strdup_printf ("Switch to Slot %s and reboot?",
++  heading = g_strdup_printf ("Switch to Slot %s?",
 +                             g_strcmp0 (self->target_slot, "a") == 0 ? "A" : "B");
 +  dialog = adw_alert_dialog_new (
 +    heading,
-+    "GPT slot attributes and UFS boot LUN will be updated (a backup is saved first), then the device will reboot."
++    "GPT slot attributes and UFS boot LUN will be updated (a backup is saved first). Reboot manually when ready."
 +  );
 +  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
 +                                  "cancel", _("_Cancel"),
-+                                  "switch", _("Switch & Reboot"),
++                                  "switch", _("Switch Slot"),
 +                                  NULL);
 +  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog),
 +                                            "switch",
@@ -481,7 +482,7 @@ index 0000000..a846cae
 +G_END_DECLS
 diff --git i/panels/zpupe-special/cc-zpupe-special-panel.ui w/panels/zpupe-special/cc-zpupe-special-panel.ui
 new file mode 100644
-index 0000000..662ac82
+index 0000000..f6aff87
 --- /dev/null
 +++ w/panels/zpupe-special/cc-zpupe-special-panel.ui
 @@ -0,0 +1,91 @@
@@ -551,7 +552,7 @@ index 0000000..662ac82
 +                        <child>
 +                          <object class="AdwActionRow" id="switch_slot_row">
 +                            <property name="title">Switch Boot Slot</property>
-+                            <property name="subtitle">Update GPT slot attributes and UFS boot LUN, then reboot</property>
++                            <property name="subtitle">Update GPT slot attributes and UFS boot LUN (manual reboot required)</property>
 +                            <child type="suffix">
 +                              <object class="GtkButton" id="switch_slot_button">
 +                                <property name="label">Switch Slot</property>
