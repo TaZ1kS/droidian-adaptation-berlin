@@ -67,20 +67,18 @@
 
 ## 4. Живлення та усунення фризів (`power-fix/`)
 
-Першопричина лагів і зависань:
-1. Ядро стартувало з `scaling_governor=performance` на всіх 3 кластерах (`policy0`, `policy4`, `policy7`).
-2. User-сервіс `mobile-power-saver` (`org.adishatz.Mps`) мав `screen-off-power-saving=true`, `suspend-services=true`, `bluetooth-power-saving=true`, переводив CPU в `powersave` при гасінні екрана та заморожував через `cgroup.freeze=1` усі невиключені сервіси (включно з `gvfs-*` і частиною `berlin-*`).
-3. Демон `/usr/sbin/mobile-power-saver` на старті запам'ятовував поточний `scaling_governor` як дефолтний (`performance` замість `schedutil`).
+### Фікс фризів, `powersave` і `crash_dump64` (`power-fix/`, `lag-fix/`)
+Першопричини лагів (RAM при цьому вільна, `~5.2–5.3 GiB / 7.2 GiB`):
+1. `mobile-power-saver` (`org.adishatz.Mps`) **ігнорував** `99-berlin-power.gschema.override` і все одно переводив усі 3 кластери CPU (`policy0/4/7`) у `powersave` (`300 МГц` / `691 МГц`) та заморожував app cgroups (`cgroup.freeze=1`, включно з `GNOME Settings` та екранною клавіатурою `OSK0`).
+2. Race condition у `berlin-camera-supervisor.py`: `ensure_modules()` завершував очікування одразу після появи `video0`/`media0` (коли ще було 9 вузлів замість 34), через що `camera_provider` + `crash_dump64` падали по колу (189 рестартів, `load average > 4`).
 
-Фікс закріплено в [`power-fix/`](./power-fix/) (`SHA256SUMS`):
-- **`berlin-cpu-governor.service` + `berlin-cpu-governor.sh`** (`/etc/systemd/system/`, `/usr/local/libexec/`):
-  - `Before=phosh.service display-manager.service` — виставляє `schedutil` на `policy0`, `policy4`, `policy7` **до** запуску `mobile-power-saver`.
-- **`99-berlin-power.gschema.override`** (`/usr/share/glib-2.0/schemas/`):
-  - `screen-off-power-saving=false`
-  - `suspend-services=false`
-  - `bluetooth-power-saving=false`
-  - Зберігає всі існуючі виключення з `10_mobile_power_saver_droidian_phosh.gschema.override` та `99-berlin-haptics.gschema.override`, плюс додає всі 7 `gvfs-*` юнітів і критичні `berlin-*` сервіси (`berlin-bt-setup`, `berlin-bt-persistent`, `berlin-camera`, `berlin-audio-persist`, `berlin-netmgrd`, `berlin-efs-guard`, `berlin-persist-shadow`, `lxc@android`, `geoclue`).
-  - Після встановлення виконати `glib-compile-schemas --strict /usr/share/glib-2.0/schemas` (також автоматично виконується в `test-droidian-init.sh`).
+Закріплені фікси:
+- **Глобальне маскування `mobile-power-saver.service`:** `/etc/systemd/user/mobile-power-saver.service -> /dev/null` (плюс збережено `99-berlin-power.gschema.override` як запасний конфіг).
+- **`berlin-cpu-governor.service` + `berlin-cpu-governor.sh`** (`Before=phosh.service display-manager.service`): виставляє `schedutil` на `policy0`, `policy4`, `policy7`.
+- **Патчений `berlin-camera-supervisor.py`** (`SHA256SUMS`):
+  - у `ensure_modules()` чекає стабілізації кількості вузлів `video4linux` + `media` (`>= 20` і 3 стабільні перевірки по `0.25 с`);
+  - перед кожним перезапуском `camera_provider` повторно викликає `ensure_dev_nodes_and_dirs(android_root)`.
+  - Результат перевірки: `ensured 34 camera/fastrpc device nodes`, `BERLIN_CAMERA_READY devices=2`, `NO_CRASH_DUMP`, `policy0/4/7=schedutil`, `FROZEN=NONE`.
 
 ---
 
