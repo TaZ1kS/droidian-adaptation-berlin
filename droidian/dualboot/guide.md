@@ -128,6 +128,12 @@
 - Підтверджено на холодному старті без перезапуску `phosh`:
   `[berlin-rate] updated returned vsync 20833333 -> 6944444`, `Phoc: 144.00 Hz (vsync 6944444, ns)`, `refresh=144000`.
 
+### Універсальна підтримка слотів A/B (`slot-b-fix/guard.py`)
+Для запуску одного й того самого `berlin-dualboot-rw.img` та `root_image.img` на слоті `b`:
+- `vendor-readonly` і `wifi-v26/firmware.sh` приймають `androidboot.slot_suffix=_[ab]`.
+- У `guard.py` всередині `attach()` створюються RAM-loop аліаси для обох слотів: `fsg_a`/`fsg_b`, `modemst1_a`/`modemst1_b`, `modemst2_a`/`modemst2_b`, `fsc_a`/`fsc_b` → `../../sdd14`, `../../sde12`, `../../sde13`, `../../sde14` (`loop8..11`). Фізичні розділи (`sdd14`, `sdf14`, `sde12..14`, `sde2`) залишаються недоторканими (`w=0`, `sec=0`), а `wifi.py` не змінюється (SHA256-перевірка збережена).
+- Підтверджено на чистому холодному старті слота `_b`: усі **18/18** сервісів `active`, `vendor.rmt_storage: 4 GPT partitions found`, `wlan0 UP` (`metric 600`), `144.00 Hz`, усі EFS-лічильники запису `w=0`.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
