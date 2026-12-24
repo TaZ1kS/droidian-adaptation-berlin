@@ -194,10 +194,10 @@ index 8ec51ce..a65b004 100644
  
 diff --git i/panels/zpupe-special/cc-zpupe-special-panel.c w/panels/zpupe-special/cc-zpupe-special-panel.c
 new file mode 100644
-index 0000000..d7570c3
+index 0000000..9f3c71f
 --- /dev/null
 +++ w/panels/zpupe-special/cc-zpupe-special-panel.c
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,262 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +
 +#include <config.h>
@@ -215,9 +215,11 @@ index 0000000..d7570c3
 +{
 +  CcPanel        parent_instance;
 +
-+  AdwActionRow  *active_slot_row;
-+  AdwActionRow  *switch_slot_row;
-+  GtkButton     *switch_slot_button;
++  AdwNavigationView *navigation_view;
++  AdwActionRow      *ab_switching_row;
++  AdwActionRow      *active_slot_row;
++  AdwActionRow      *switch_slot_row;
++  GtkButton         *switch_slot_button;
 +
 +  gchar         *current_slot;
 +  gchar         *target_slot;
@@ -288,14 +290,17 @@ index 0000000..d7570c3
 +
 +  if (known)
 +    {
++      const gchar *slot_upper = g_strcmp0 (self->current_slot, "a") == 0 ? "A" : "B";
++      g_autofree gchar *hub_sub = g_strdup_printf ("Active: Slot %s", slot_upper);
 +      self->target_slot = g_strcmp0 (self->current_slot, "a") == 0
 +                            ? g_strdup ("b")
 +                            : g_strdup ("a");
 +      subtitle = g_strdup_printf ("Slot %s (UFS boot_lun_enabled: %s)",
-+                                  g_strcmp0 (self->current_slot, "a") == 0 ? "A" : "B",
++                                  slot_upper,
 +                                  lun);
 +      btn_label = g_strdup_printf ("Switch to Slot %s",
 +                                   g_strcmp0 (self->target_slot, "a") == 0 ? "A" : "B");
++      adw_action_row_set_subtitle (self->ab_switching_row, hub_sub);
 +      gtk_button_set_label (self->switch_slot_button, btn_label);
 +      gtk_widget_set_sensitive (GTK_WIDGET (self->switch_slot_button),
 +                                g_file_test (SLOT_SWITCH_BIN, G_FILE_TEST_IS_EXECUTABLE));
@@ -303,6 +308,7 @@ index 0000000..d7570c3
 +  else
 +    {
 +      subtitle = g_strdup_printf ("Unknown (UFS boot_lun_enabled: %s)", lun);
++      adw_action_row_set_subtitle (self->ab_switching_row, "Active: Unknown");
 +      gtk_widget_set_sensitive (GTK_WIDGET (self->switch_slot_button), FALSE);
 +    }
 +
@@ -378,6 +384,13 @@ index 0000000..d7570c3
 +}
 +
 +static void
++on_ab_switching_activated (CcZpupeSpecialPanel *self)
++{
++  refresh_slot_status (self);
++  adw_navigation_view_push_by_tag (self->navigation_view, "ab-switching");
++}
++
++static void
 +on_switch_slot_clicked (CcZpupeSpecialPanel *self)
 +{
 +  g_autofree gchar *heading = NULL;
@@ -430,10 +443,13 @@ index 0000000..d7570c3
 +    "/org/gnome/control-center/zpupe-special/cc-zpupe-special-panel.ui"
 +  );
 +
++  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, navigation_view);
++  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, ab_switching_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, active_slot_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, switch_slot_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, switch_slot_button);
 +
++  gtk_widget_class_bind_template_callback (widget_class, on_ab_switching_activated);
 +  gtk_widget_class_bind_template_callback (widget_class, on_switch_slot_clicked);
 +}
 +
@@ -465,51 +481,97 @@ index 0000000..a846cae
 +G_END_DECLS
 diff --git i/panels/zpupe-special/cc-zpupe-special-panel.ui w/panels/zpupe-special/cc-zpupe-special-panel.ui
 new file mode 100644
-index 0000000..13c42e6
+index 0000000..662ac82
 --- /dev/null
 +++ w/panels/zpupe-special/cc-zpupe-special-panel.ui
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,91 @@
 +<?xml version="1.0" encoding="UTF-8"?>
 +<interface>
 +  <template class="CcZpupeSpecialPanel" parent="CcPanel">
 +    <property name="child">
-+      <object class="AdwToolbarView">
-+        <child type="top">
-+          <object class="AdwHeaderBar"/>
-+        </child>
-+        <property name="content">
-+          <object class="AdwPreferencesPage">
-+            <child>
-+              <object class="AdwPreferencesGroup">
-+                <property name="title">A/B Slot Switching</property>
-+                <property name="description">Switch between boot slot A and slot B on Motorola Edge 20 (berlin).</property>
-+                <child>
-+                  <object class="AdwActionRow" id="active_slot_row">
-+                    <property name="title">Active Boot Slot</property>
-+                    <property name="subtitle">Reading...</property>
-+                    <property name="icon-name">drive-multidisk-symbolic</property>
-+                  </object>
++      <object class="AdwNavigationView" id="navigation_view">
++        <child>
++          <object class="AdwNavigationPage">
++            <property name="tag">main</property>
++            <property name="title">zPuPe special</property>
++            <property name="child">
++              <object class="AdwToolbarView">
++                <child type="top">
++                  <object class="AdwHeaderBar"/>
 +                </child>
-+                <child>
-+                  <object class="AdwActionRow" id="switch_slot_row">
-+                    <property name="title">Switch Boot Slot</property>
-+                    <property name="subtitle">Update GPT slot attributes and UFS boot LUN, then reboot</property>
-+                    <child type="suffix">
-+                      <object class="GtkButton" id="switch_slot_button">
-+                        <property name="label">Switch Slot</property>
-+                        <property name="valign">center</property>
-+                        <signal name="clicked" handler="on_switch_slot_clicked" object="CcZpupeSpecialPanel" swapped="yes"/>
-+                        <style>
-+                          <class name="suggested-action"/>
-+                        </style>
++                <property name="content">
++                  <object class="AdwPreferencesPage">
++                    <child>
++                      <object class="AdwPreferencesGroup">
++                        <child>
++                          <object class="AdwActionRow" id="ab_switching_row">
++                            <property name="title">A/B Switching</property>
++                            <property name="subtitle">Switch active boot slot</property>
++                            <property name="activatable">True</property>
++                            <property name="icon-name">drive-multidisk-symbolic</property>
++                            <signal name="activated" handler="on_ab_switching_activated" object="CcZpupeSpecialPanel" swapped="yes"/>
++                            <child type="suffix">
++                              <object class="GtkImage">
++                                <property name="icon-name">go-next-symbolic</property>
++                              </object>
++                            </child>
++                          </object>
++                        </child>
 +                      </object>
 +                    </child>
 +                  </object>
-+                </child>
++                </property>
 +              </object>
-+            </child>
++            </property>
 +          </object>
-+        </property>
++        </child>
++
++        <child>
++          <object class="AdwNavigationPage">
++            <property name="tag">ab-switching</property>
++            <property name="title">A/B Switching</property>
++            <property name="child">
++              <object class="AdwToolbarView">
++                <child type="top">
++                  <object class="AdwHeaderBar"/>
++                </child>
++                <property name="content">
++                  <object class="AdwPreferencesPage">
++                    <child>
++                      <object class="AdwPreferencesGroup">
++                        <property name="title">A/B Slot Switching</property>
++                        <property name="description">Switch between boot slot A and slot B on Motorola Edge 20 (berlin).</property>
++                        <child>
++                          <object class="AdwActionRow" id="active_slot_row">
++                            <property name="title">Active Boot Slot</property>
++                            <property name="subtitle">Reading...</property>
++                            <property name="icon-name">drive-multidisk-symbolic</property>
++                          </object>
++                        </child>
++                        <child>
++                          <object class="AdwActionRow" id="switch_slot_row">
++                            <property name="title">Switch Boot Slot</property>
++                            <property name="subtitle">Update GPT slot attributes and UFS boot LUN, then reboot</property>
++                            <child type="suffix">
++                              <object class="GtkButton" id="switch_slot_button">
++                                <property name="label">Switch Slot</property>
++                                <property name="valign">center</property>
++                                <signal name="clicked" handler="on_switch_slot_clicked" object="CcZpupeSpecialPanel" swapped="yes"/>
++                                <style>
++                                  <class name="suggested-action"/>
++                                </style>
++                              </object>
++                            </child>
++                          </object>
++                        </child>
++                      </object>
++                    </child>
++                  </object>
++                </property>
++              </object>
++            </property>
++          </object>
++        </child>
 +      </object>
 +    </property>
 +  </template>
