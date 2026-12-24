@@ -143,6 +143,16 @@
 - Скрипт `berlin-rtc.sh` зберігає зміщення `offset = wall_epoch - rtc_epoch` у `/var/lib/berlin-rtc/offset` (атомарно через `tmp` + `mv`) і відновлює системний час UTC до запуску NTP/мережі.
 - Юніти: `berlin-rtc.service` (`WantedBy=sysinit.target`, `restore` на старті та `save` на зупинці) + `berlin-rtc-save.timer` (`OnBootSec=2min`, `OnUnitActiveSec=30min`, захист від жорсткого перезавантаження).
 
+### Переглядач фото (`photo-fix/`)
+`Loupe` (`org.gnome.Loupe.desktop`) використовує `glycin-loaders` із пісочницею `bwrap`, що падає на ядрі Halium 5.4 із помилкою `DBus error: IO error: failed to read from socket` (самі JPEG-файли від камери цілі).
+- Додано `mimeapps.list` у `/etc/xdg/mimeapps.list` (і дефолт для користувача `droidian`), який призначає `org.gnome.eog.desktop` (Eye of GNOME) для `image/jpeg`, `png`, `gif`, `webp`, `bmp`, `tiff`, `svg+xml`.
+
+### Гучність гучномовця під час дзвінка (`audio-fix/`)
+У стандартному `mixer_paths.xml` секція `voice-speaker` успадковувала тихі значення з `speaker` (`SPK Digital PCM Volume=721`, `SPK AMP PCM Gain=17`).
+- `berlin-audio-check.service` перевіряє SHA256 еталонного `/usr/lib/berlin-audio/mixer_paths.xml` через `inputs.sha256`, тому еталон не змінюється.
+- Скрипт `patch-voice-speaker.py` створює `/usr/local/share/berlin-voice/mixer_paths.xml` із підвищеним підсиленням у `<path name="voice-speaker">`: `SPK Digital PCM Volume=849` (+16 дБ) та `SPK AMP PCM Gain=19`.
+- Drop-in `99-berlin-voice-speaker.conf` у `/etc/systemd/system/berlin-audio-persist.service.d/` підміняє `BindReadOnlyPaths` на `/usr/local/share/berlin-voice/mixer_paths.xml` (аналогічно до `99-berlin-no-35mm.conf`).
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
