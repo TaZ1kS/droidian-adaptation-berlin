@@ -1,0 +1,12 @@
+[Unit]
+Description=Eliminate 60s firmware fallback delays for Berlin audio and LTE
+After=local-fs.target
+Before=berlin-audio-early.service berlin-audio-persist.service lxc@android.service berlin-netmgrd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/berlin-fast-boot.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -103,6 +103,23 @@
 - Перевірка: у `/proc/<pid_gnome_calls>/maps` має бути `calls/plugins/provider/mm/libmm.so`.
 - **Статус:** голосові дзвінки підтверджено користувачем на холодному старті (`працює`).
 
+### Прискорення холодного старту LTE і звуку (`fast-boot/`)
+Профілювання `systemd-analyze blame` і `journalctl -k -b -o short-monotonic` показало дві 60-секундні затримки через `/sys/class/firmware/timeout = 60`:
+1. `yupik_ipa_fws.mdt` зависав у sysfs fallback до `t=61.07 с`, через що `berlin-netmgrd` 5 разів падав і піднімався аж на `65.43 с`.
+2. `cs35l41-dsp1-spk-prot.wmfw` зависав у 60-секундному fallback, блокуючи `pulseaudio` (`berlin-audio-persist.service`: `71.48 с`, готовий на `79.67 с`).
+
+Закріплені фікси в [`fast-boot/`](./fast-boot/) (`SHA256SUMS`):
+- `berlin-fast-boot.service` + `berlin-fast-boot.sh`: знижує `/sys/class/firmware/timeout` до `5`, скасовує завислі ранні fallback-запити (`echo -1 > /sys/class/firmware/*/loading`) і створює symlink-и `cs35l41-dsp1-spk-*.{wmfw,bin}` у `/lib/firmware`.
+- Оптимізований `berlin-netmgrd.sh`: чекає появи вузлів `ipa*` до `15 с` (крок `0.5 с`) замість миттєвого `exit 1`, скорочено паузи `sleep` (`3 → 0.5 с`, `1 → 0.3 с`).
+
+Підтверджені результати холодного старту («до / після»):
+| Метрика | До | Після |
+| --- | --- | --- |
+| `rmnet_ipa completed` | `61.66 с` | **`6.60 с`** |
+| `berlin-netmgrd.service` | `65.43 с` (5 рестартів) | **`8.61 с`** (0 рестартів) |
+| `berlin-audio-persist.service` | `71.48 с` (готовий на `79.67 с`) | **`15.30 с`** (готовий на `23.45 с`) |
+| `ModemManager.service` | `68.08 с` (готовий на `76.77 с`) | **`28.44 с`** (готовий на `37.05 с`) |
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
