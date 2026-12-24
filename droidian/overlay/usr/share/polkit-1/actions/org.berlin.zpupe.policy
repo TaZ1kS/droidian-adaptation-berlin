@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>zPuPe special (berlin)</vendor>
+
+  <action id="org.berlin.zpupe.rate-set">
+    <description>Change display refresh rate</description>
+    <message>Authentication is required to change the display refresh rate</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/rate-set</annotate>
+  </action>
+
+  <action id="org.berlin.zpupe.slot-switch">
+    <description>Switch A/B boot slot</description>
+    <message>Authentication is required to switch the A/B boot slot</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/berlin-slot-switch</annotate>
+  </action>
+</policyconfig>

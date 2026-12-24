@@ -1,0 +1,615 @@
+diff --git i/panels/display/cc-display-panel.c w/panels/display/cc-display-panel.c
+index f790245..af933e2 100644
+--- i/panels/display/cc-display-panel.c
++++ w/panels/display/cc-display-panel.c
+@@ -105,6 +105,11 @@ struct _CcDisplayPanel
+   AdwNavigationPage *display_settings_page;
+   AdwComboRow    *primary_display_row;
+   AdwPreferencesGroup *single_display_settings_group;
++  AdwPreferencesGroup *berlin_refresh_rate_group;
++  AdwComboRow         *berlin_refresh_rate_row;
++  guint                berlin_saved_rate_idx;
++  guint                berlin_pending_rate_idx;
++  gulong               berlin_rate_signal_id;
+   AdwPreferencesGroup *touch_settings_group;
+   AdwSwitchRow      *double_tap_row;
+   AdwSwitchRow      *swipe_up_row;
+@@ -627,6 +632,8 @@ cc_display_panel_class_init (CcDisplayPanelClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, CcDisplayPanel, swipe_left_row);
+   gtk_widget_class_bind_template_child (widget_class, CcDisplayPanel, swipe_right_row);
+   gtk_widget_class_bind_template_child (widget_class, CcDisplayPanel, single_display_settings_group);
++  gtk_widget_class_bind_template_child (widget_class, CcDisplayPanel, berlin_refresh_rate_group);
++  gtk_widget_class_bind_template_child (widget_class, CcDisplayPanel, berlin_refresh_rate_row);
+ 
+   gtk_widget_class_bind_template_callback (widget_class, apply_current_configuration);
+   gtk_widget_class_bind_template_callback (widget_class, cancel_current_configuration);
+@@ -1080,6 +1087,102 @@ session_bus_ready (GObject        *source,
+                            G_CONNECT_SWAPPED);
+ }
+ 
++static const char * const berlin_rates[] = { "48", "60", "90", "120", "144" };
++
++static guint
++berlin_read_saved_rate_idx (void)
++{
++  g_autofree gchar *contents = NULL;
++  g_auto(GStrv) lines = NULL;
++
++  if (!g_file_get_contents ("/etc/default/berlin-rate", &contents, NULL, NULL))
++    return 1; /* 60 Hz fallback */
++
++  lines = g_strsplit (contents, "\n", -1);
++  for (int i = 0; lines[i] != NULL; i++)
++    {
++      if (g_str_has_prefix (lines[i], "BERLIN_REFRESH_HZ="))
++        {
++          const char *val = lines[i] + strlen ("BERLIN_REFRESH_HZ=");
++          for (guint j = 0; j < G_N_ELEMENTS (berlin_rates); j++)
++            {
++              if (g_strcmp0 (val, berlin_rates[j]) == 0)
++                return j;
++            }
++        }
++    }
++  return 1;
++}
++
++static void
++berlin_rate_set_idx_silent (CcDisplayPanel *self, guint idx)
++{
++  if (self->berlin_rate_signal_id != 0)
++    g_signal_handler_block (self->berlin_refresh_rate_row, self->berlin_rate_signal_id);
++  adw_combo_row_set_selected (self->berlin_refresh_rate_row, idx);
++  if (self->berlin_rate_signal_id != 0)
++    g_signal_handler_unblock (self->berlin_refresh_rate_row, self->berlin_rate_signal_id);
++}
++
++static void
++on_berlin_rate_dialog_response (AdwAlertDialog *dialog,
++                                const gchar    *response,
++                                CcDisplayPanel *self)
++{
++  g_autoptr(GError) error = NULL;
++  g_autoptr(GSubprocess) proc = NULL;
++  const char *hz;
++
++  if (g_strcmp0 (response, "apply") != 0)
++    {
++      berlin_rate_set_idx_silent (self, self->berlin_saved_rate_idx);
++      return;
++    }
++
++  hz = berlin_rates[self->berlin_pending_rate_idx];
++  self->berlin_saved_rate_idx = self->berlin_pending_rate_idx;
++  proc = g_subprocess_new (G_SUBPROCESS_FLAGS_NONE,
++                           &error,
++                           "pkexec",
++                           "/usr/local/bin/rate-set",
++                           hz,
++                           "--apply",
++                           NULL);
++  if (proc == NULL && error != NULL)
++    g_warning ("Failed to run rate-set: %s", error->message);
++}
++
++static void
++on_berlin_rate_selected_cb (AdwComboRow    *row,
++                            GParamSpec     *pspec,
++                            CcDisplayPanel *self)
++{
++  guint idx = adw_combo_row_get_selected (row);
++  g_autofree gchar *heading = NULL;
++  AdwDialog *dialog;
++
++  if (idx >= G_N_ELEMENTS (berlin_rates) || idx == self->berlin_saved_rate_idx)
++    return;
++
++  self->berlin_pending_rate_idx = idx;
++  heading = g_strdup_printf ("Apply %s Hz refresh rate?", berlin_rates[idx]);
++  dialog = adw_alert_dialog_new (
++    heading,
++    "Phosh will restart briefly to apply the new refresh rate."
++  );
++  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
++                                  "cancel", _("_Cancel"),
++                                  "apply", _("_Apply"),
++                                  NULL);
++  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog),
++                                            "apply",
++                                            ADW_RESPONSE_SUGGESTED);
++  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "apply");
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++  g_signal_connect (dialog, "response", G_CALLBACK (on_berlin_rate_dialog_response), self);
++  adw_dialog_present (dialog, GTK_WIDGET (self));
++}
++
+ static void
+ cc_display_panel_init (CcDisplayPanel *self)
+ {
+@@ -1212,6 +1315,18 @@ cc_display_panel_init (CcDisplayPanel *self)
+ 
+   if (show_touch_settings_group)
+     gtk_widget_show (GTK_WIDGET (self->touch_settings_group));
++
++  if (g_file_test ("/usr/local/bin/rate-set", G_FILE_TEST_IS_EXECUTABLE))
++    {
++      self->berlin_saved_rate_idx = berlin_read_saved_rate_idx ();
++      self->berlin_pending_rate_idx = self->berlin_saved_rate_idx;
++      adw_combo_row_set_selected (self->berlin_refresh_rate_row, self->berlin_saved_rate_idx);
++      self->berlin_rate_signal_id = g_signal_connect (self->berlin_refresh_rate_row,
++                                                      "notify::selected",
++                                                      G_CALLBACK (on_berlin_rate_selected_cb),
++                                                      self);
++      gtk_widget_set_visible (GTK_WIDGET (self->berlin_refresh_rate_group), TRUE);
++    }
+ }
+ 
+ CcDisplayConfigManager *
+diff --git i/panels/display/cc-display-panel.ui w/panels/display/cc-display-panel.ui
+index 150f71c..bf3d1cf 100644
+--- i/panels/display/cc-display-panel.ui
++++ w/panels/display/cc-display-panel.ui
+@@ -142,6 +142,30 @@
+                   </object>
+                 </child>
+ 
++                <!-- Berlin Refresh Rate (rate-set) -->
++                <child>
++                  <object class="AdwPreferencesGroup" id="berlin_refresh_rate_group">
++                    <property name="visible">False</property>
++                    <child>
++                      <object class="AdwComboRow" id="berlin_refresh_rate_row">
++                        <property name="title">Refresh Rate</property>
++                        <property name="subtitle">Changes take effect after restarting Phosh</property>
++                        <property name="model">
++                          <object class="GtkStringList">
++                            <items>
++                              <item>48 Hz</item>
++                              <item>60 Hz</item>
++                              <item>90 Hz</item>
++                              <item>120 Hz</item>
++                              <item>144 Hz</item>
++                            </items>
++                          </object>
++                        </property>
++                      </object>
++                    </child>
++                  </object>
++                </child>
++
+                 <!-- Touch Settings -->
+                 <child>
+                   <object class="AdwPreferencesGroup" id="touch_settings_group">
+diff --git i/panels/meson.build w/panels/meson.build
+index 8ec51ce..a65b004 100644
+--- i/panels/meson.build
++++ w/panels/meson.build
+@@ -36,6 +36,7 @@ if enable_droidian
+     'fingerprint',
+     'usb',
+     'nfc',
++    'zpupe-special',
+   ]
+ endif
+ 
+diff --git i/panels/zpupe-special/cc-zpupe-special-panel.c w/panels/zpupe-special/cc-zpupe-special-panel.c
+new file mode 100644
+index 0000000..d7570c3
+--- /dev/null
++++ w/panels/zpupe-special/cc-zpupe-special-panel.c
+@@ -0,0 +1,246 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++
++#include <config.h>
++#include <glib/gi18n.h>
++#include <gio/gio.h>
++#include <string.h>
++
++#include "cc-zpupe-special-panel.h"
++#include "cc-zpupe-special-resources.h"
++
++#define UFS_BOOT_LUN_PATH "/sys/devices/platform/soc/1d84000.ufshc/attributes/boot_lun_enabled"
++#define SLOT_SWITCH_BIN   "/usr/local/sbin/berlin-slot-switch"
++
++struct _CcZpupeSpecialPanel
++{
++  CcPanel        parent_instance;
++
++  AdwActionRow  *active_slot_row;
++  AdwActionRow  *switch_slot_row;
++  GtkButton     *switch_slot_button;
++
++  gchar         *current_slot;
++  gchar         *target_slot;
++};
++
++G_DEFINE_TYPE (CcZpupeSpecialPanel, cc_zpupe_special_panel, CC_TYPE_PANEL)
++
++static gchar *
++read_current_slot (void)
++{
++  g_autofree gchar *cmdline = NULL;
++  g_auto(GStrv) tokens = NULL;
++
++  if (!g_file_get_contents ("/proc/cmdline", &cmdline, NULL, NULL))
++    return g_strdup ("unknown");
++
++  tokens = g_strsplit_set (g_strstrip (cmdline), " \t\n", -1);
++  for (int i = 0; tokens[i] != NULL; i++)
++    {
++      if (g_str_has_prefix (tokens[i], "androidboot.slot_suffix=_"))
++        {
++          const gchar *s = tokens[i] + strlen ("androidboot.slot_suffix=_");
++          if (g_strcmp0 (s, "a") == 0 || g_strcmp0 (s, "b") == 0)
++            return g_strdup (s);
++        }
++    }
++  return g_strdup ("unknown");
++}
++
++static gchar *
++read_boot_lun (void)
++{
++  g_autofree gchar *raw = NULL;
++
++  if (!g_file_get_contents (UFS_BOOT_LUN_PATH, &raw, NULL, NULL))
++    return g_strdup ("unavailable");
++  g_strstrip (raw);
++  return g_steal_pointer (&raw);
++}
++
++static void
++show_error_dialog (CcZpupeSpecialPanel *self,
++                   const gchar         *heading,
++                   const gchar         *body)
++{
++  AdwDialog *dialog = adw_alert_dialog_new (heading, body);
++  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
++  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "close");
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "close");
++  adw_dialog_present (dialog, GTK_WIDGET (self));
++}
++
++static void
++refresh_slot_status (CcZpupeSpecialPanel *self)
++{
++  g_autofree gchar *lun = NULL;
++  g_autofree gchar *subtitle = NULL;
++  g_autofree gchar *btn_label = NULL;
++  gboolean known;
++
++  g_clear_pointer (&self->current_slot, g_free);
++  g_clear_pointer (&self->target_slot, g_free);
++
++  self->current_slot = read_current_slot ();
++  lun = read_boot_lun ();
++  known = (g_strcmp0 (self->current_slot, "a") == 0 ||
++           g_strcmp0 (self->current_slot, "b") == 0);
++
++  if (known)
++    {
++      self->target_slot = g_strcmp0 (self->current_slot, "a") == 0
++                            ? g_strdup ("b")
++                            : g_strdup ("a");
++      subtitle = g_strdup_printf ("Slot %s (UFS boot_lun_enabled: %s)",
++                                  g_strcmp0 (self->current_slot, "a") == 0 ? "A" : "B",
++                                  lun);
++      btn_label = g_strdup_printf ("Switch to Slot %s",
++                                   g_strcmp0 (self->target_slot, "a") == 0 ? "A" : "B");
++      gtk_button_set_label (self->switch_slot_button, btn_label);
++      gtk_widget_set_sensitive (GTK_WIDGET (self->switch_slot_button),
++                                g_file_test (SLOT_SWITCH_BIN, G_FILE_TEST_IS_EXECUTABLE));
++    }
++  else
++    {
++      subtitle = g_strdup_printf ("Unknown (UFS boot_lun_enabled: %s)", lun);
++      gtk_widget_set_sensitive (GTK_WIDGET (self->switch_slot_button), FALSE);
++    }
++
++  adw_action_row_set_subtitle (self->active_slot_row, subtitle);
++}
++
++static void
++on_slot_switch_finished (GObject      *source,
++                         GAsyncResult *res,
++                         gpointer      user_data)
++{
++  CcZpupeSpecialPanel *self = CC_ZPUPE_SPECIAL_PANEL (user_data);
++  GSubprocess *proc = G_SUBPROCESS (source);
++  g_autoptr(GError) error = NULL;
++  g_autofree gchar *stdout_buf = NULL;
++  g_autofree gchar *stderr_buf = NULL;
++
++  gtk_widget_set_sensitive (GTK_WIDGET (self->switch_slot_button), TRUE);
++
++  if (!g_subprocess_communicate_utf8_finish (proc, res, &stdout_buf, &stderr_buf, &error))
++    {
++      show_error_dialog (self, "Slot switch failed",
++                         error ? error->message : "Unknown subprocess error");
++      return;
++    }
++
++  if (!g_subprocess_get_successful (proc))
++    {
++      const gchar *msg = (stderr_buf && *stderr_buf)
++                           ? stderr_buf
++                           : ((stdout_buf && *stdout_buf) ? stdout_buf : "Command exited with error");
++      show_error_dialog (self, "Slot switch failed", msg);
++      return;
++    }
++
++  refresh_slot_status (self);
++}
++
++static void
++on_switch_confirm_response (AdwAlertDialog      *dialog,
++                            const gchar         *response,
++                            CcZpupeSpecialPanel *self)
++{
++  g_autoptr(GError) error = NULL;
++  g_autoptr(GSubprocess) proc = NULL;
++
++  if (g_strcmp0 (response, "switch") != 0 || self->target_slot == NULL)
++    return;
++
++  gtk_widget_set_sensitive (GTK_WIDGET (self->switch_slot_button), FALSE);
++  proc = g_subprocess_new (G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE,
++                           &error,
++                           "pkexec",
++                           SLOT_SWITCH_BIN,
++                           "switch",
++                           self->target_slot,
++                           "--apply",
++                           "--reboot",
++                           NULL);
++  if (proc == NULL)
++    {
++      gtk_widget_set_sensitive (GTK_WIDGET (self->switch_slot_button), TRUE);
++      show_error_dialog (self, "Failed to launch slot switch",
++                         error ? error->message : "Unable to run pkexec");
++      return;
++    }
++
++  g_subprocess_communicate_utf8_async (proc,
++                                       NULL,
++                                       cc_panel_get_cancellable (CC_PANEL (self)),
++                                       on_slot_switch_finished,
++                                       self);
++}
++
++static void
++on_switch_slot_clicked (CcZpupeSpecialPanel *self)
++{
++  g_autofree gchar *heading = NULL;
++  AdwDialog *dialog;
++
++  if (self->target_slot == NULL)
++    return;
++
++  heading = g_strdup_printf ("Switch to Slot %s and reboot?",
++                             g_strcmp0 (self->target_slot, "a") == 0 ? "A" : "B");
++  dialog = adw_alert_dialog_new (
++    heading,
++    "GPT slot attributes and UFS boot LUN will be updated (a backup is saved first), then the device will reboot."
++  );
++  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
++                                  "cancel", _("_Cancel"),
++                                  "switch", _("Switch & Reboot"),
++                                  NULL);
++  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog),
++                                            "switch",
++                                            ADW_RESPONSE_SUGGESTED);
++  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "cancel");
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++
++  g_signal_connect (dialog, "response", G_CALLBACK (on_switch_confirm_response), self);
++  adw_dialog_present (dialog, GTK_WIDGET (self));
++}
++
++static void
++cc_zpupe_special_panel_finalize (GObject *object)
++{
++  CcZpupeSpecialPanel *self = CC_ZPUPE_SPECIAL_PANEL (object);
++
++  g_clear_pointer (&self->current_slot, g_free);
++  g_clear_pointer (&self->target_slot, g_free);
++
++  G_OBJECT_CLASS (cc_zpupe_special_panel_parent_class)->finalize (object);
++}
++
++static void
++cc_zpupe_special_panel_class_init (CcZpupeSpecialPanelClass *klass)
++{
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
++
++  object_class->finalize = cc_zpupe_special_panel_finalize;
++
++  gtk_widget_class_set_template_from_resource (
++    widget_class,
++    "/org/gnome/control-center/zpupe-special/cc-zpupe-special-panel.ui"
++  );
++
++  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, active_slot_row);
++  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, switch_slot_row);
++  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, switch_slot_button);
++
++  gtk_widget_class_bind_template_callback (widget_class, on_switch_slot_clicked);
++}
++
++static void
++cc_zpupe_special_panel_init (CcZpupeSpecialPanel *self)
++{
++  g_resources_register (cc_zpupe_special_get_resource ());
++  gtk_widget_init_template (GTK_WIDGET (self));
++  refresh_slot_status (self);
++}
+diff --git i/panels/zpupe-special/cc-zpupe-special-panel.h w/panels/zpupe-special/cc-zpupe-special-panel.h
+new file mode 100644
+index 0000000..a846cae
+--- /dev/null
++++ w/panels/zpupe-special/cc-zpupe-special-panel.h
+@@ -0,0 +1,13 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++
++#pragma once
++
++#include <adwaita.h>
++#include <shell/cc-panel.h>
++
++G_BEGIN_DECLS
++
++#define CC_TYPE_ZPUPE_SPECIAL_PANEL (cc_zpupe_special_panel_get_type ())
++G_DECLARE_FINAL_TYPE (CcZpupeSpecialPanel, cc_zpupe_special_panel, CC, ZPUPE_SPECIAL_PANEL, CcPanel)
++
++G_END_DECLS
+diff --git i/panels/zpupe-special/cc-zpupe-special-panel.ui w/panels/zpupe-special/cc-zpupe-special-panel.ui
+new file mode 100644
+index 0000000..13c42e6
+--- /dev/null
++++ w/panels/zpupe-special/cc-zpupe-special-panel.ui
+@@ -0,0 +1,45 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<interface>
++  <template class="CcZpupeSpecialPanel" parent="CcPanel">
++    <property name="child">
++      <object class="AdwToolbarView">
++        <child type="top">
++          <object class="AdwHeaderBar"/>
++        </child>
++        <property name="content">
++          <object class="AdwPreferencesPage">
++            <child>
++              <object class="AdwPreferencesGroup">
++                <property name="title">A/B Slot Switching</property>
++                <property name="description">Switch between boot slot A and slot B on Motorola Edge 20 (berlin).</property>
++                <child>
++                  <object class="AdwActionRow" id="active_slot_row">
++                    <property name="title">Active Boot Slot</property>
++                    <property name="subtitle">Reading...</property>
++                    <property name="icon-name">drive-multidisk-symbolic</property>
++                  </object>
++                </child>
++                <child>
++                  <object class="AdwActionRow" id="switch_slot_row">
++                    <property name="title">Switch Boot Slot</property>
++                    <property name="subtitle">Update GPT slot attributes and UFS boot LUN, then reboot</property>
++                    <child type="suffix">
++                      <object class="GtkButton" id="switch_slot_button">
++                        <property name="label">Switch Slot</property>
++                        <property name="valign">center</property>
++                        <signal name="clicked" handler="on_switch_slot_clicked" object="CcZpupeSpecialPanel" swapped="yes"/>
++                        <style>
++                          <class name="suggested-action"/>
++                        </style>
++                      </object>
++                    </child>
++                  </object>
++                </child>
++              </object>
++            </child>
++          </object>
++        </property>
++      </object>
++    </property>
++  </template>
++</interface>
+diff --git i/panels/zpupe-special/gnome-zpupe-special-panel.desktop.in w/panels/zpupe-special/gnome-zpupe-special-panel.desktop.in
+new file mode 100644
+index 0000000..2433708
+--- /dev/null
++++ w/panels/zpupe-special/gnome-zpupe-special-panel.desktop.in
+@@ -0,0 +1,12 @@
++[Desktop Entry]
++Name=zPuPe special
++Comment=Berlin device-specific controls and A/B slot switching
++Exec=gnome-control-center zpupe-special
++Icon=preferences-system-symbolic
++Terminal=false
++Type=Application
++NoDisplay=true
++StartupNotify=true
++Categories=GNOME;GTK;Settings;X-GNOME-Settings-Panel;X-GNOME-SystemSettings;
++OnlyShowIn=GNOME;Unity;
++Keywords=slot;dualboot;ab;berlin;zpupe;special;reboot;
+diff --git i/panels/zpupe-special/meson.build w/panels/zpupe-special/meson.build
+new file mode 100644
+index 0000000..45ebe20
+--- /dev/null
++++ w/panels/zpupe-special/meson.build
+@@ -0,0 +1,35 @@
++panels_list += cappletname
++desktop = 'gnome-@0@-panel.desktop'.format(cappletname)
++
++i18n.merge_file(
++  type: 'desktop',
++  input: desktop + '.in',
++  output: desktop,
++  po_dir: po_dir,
++  install: true,
++  install_dir: control_center_desktopdir
++)
++
++sources = files(
++  'cc-zpupe-special-panel.c'
++)
++
++resource_data = files(
++  'cc-zpupe-special-panel.ui'
++)
++
++sources += gnome.compile_resources(
++  'cc-' + cappletname + '-resources',
++  cappletname + '.gresource.xml',
++  c_name: 'cc_zpupe_special',
++  dependencies: resource_data,
++  export: true
++)
++
++panels_libs += static_library(
++  cappletname,
++  sources: sources,
++  include_directories: [ top_inc, common_inc ],
++  dependencies: common_deps,
++  c_args: cflags
++)
+diff --git i/panels/zpupe-special/zpupe-special.gresource.xml w/panels/zpupe-special/zpupe-special.gresource.xml
+new file mode 100644
+index 0000000..c2371cd
+--- /dev/null
++++ w/panels/zpupe-special/zpupe-special.gresource.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<gresources>
++  <gresource prefix="/org/gnome/control-center/zpupe-special">
++    <file preprocess="xml-stripblanks">cc-zpupe-special-panel.ui</file>
++  </gresource>
++</gresources>
+diff --git i/shell/main-droidian.c w/shell/main-droidian.c
+index 326ee8e..0b7e01e 100644
+--- i/shell/main-droidian.c
++++ w/shell/main-droidian.c
+@@ -83,6 +83,7 @@ extern GType cc_fingerprint_panel_get_type (void);
+ extern GType cc_usb_panel_get_type (void);
+ extern GType cc_nfc_panel_get_type (void);
+ extern GType cc_waydroid_panel_get_type (void);
++extern GType cc_zpupe_special_panel_get_type (void);
+ 
+ #define PANEL_TYPE(name, get_type, init_func) { name, get_type, init_func }
+ 
+@@ -119,6 +120,7 @@ static CcPanelLoaderVtable droidian_panels[] =
+   PANEL_TYPE("fingerprint", cc_fingerprint_panel_get_type, NULL),
+   PANEL_TYPE("usb",              cc_usb_panel_get_type,                  NULL),
+   PANEL_TYPE("nfc",              cc_nfc_panel_get_type,                  NULL),
++  PANEL_TYPE("zpupe-special",    cc_zpupe_special_panel_get_type,        NULL),
+ };
+ 
+ 
+@@ -159,6 +161,7 @@ static gchar * const droidian_panel_order[] = {
+   "privacy",
+   "fingerprint",
+   "droidian-encryption",
++  "zpupe-special",
+   "system",
+   "reset-settings",
+ };

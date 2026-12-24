@@ -160,6 +160,15 @@
   - QMI WMS клієнт (`svc=5`): `SET_EVENT_REPORT` (`0x0001`), `SEND_ACK` (`0x0040`), `LIST_MESSAGES` (`0x0031`, TLV `0x11` = GW), `RAW_READ` (`0x0022`), `RAW_SEND` (`0x0020`), `DELETE` (`0x0024`).
   - D-Bus інтерфейси `Modem.Messaging` (`List`, `Create`, `Delete`, `Added`, `Deleted`, `SupportedStorages=[1,2]`, `DefaultStorage=2`) і `Sms` (`Send`, `Store`, усі стандартні властивості). Логи не виводять номери телефонів чи текст повідомлень.
 
+### Нативні GNOME Settings: частота екрана (`rate-set`) і розділ `zPuPe special` (`slot-switch/`, `settings-fix/`)
+- `berlin-slot-switch` (`/usr/local/sbin/berlin-slot-switch`):
+  - Підкоманди: `status [--json]`, `switch <a|b> [--dry-run|--apply] [--reboot]`, `mark-successful [--dry-run|--apply]`.
+  - Безпека: ексклюзивний lock (`/run/berlin-slot-switch.lock`), повна валідація primary + backup GPT (CRC32 + байтове порівняння масивів записів), перевірка нульового перетину з усіма розділами (включно з EFS), вирівняний LBA-запис (`4096 B`) через `write_all()`, резервна копія GPT у `/var/lib/berlin-slot-switch/`, пропуск `fsg_a`/`fsg_b`, збереження біта `0x1000` і XBL-бітів `0xC0`, тимчасовий `BLKROSET=0` → запис → `BLKROSET=1` на `sdd`, і запис/перевірка `bBootLunEn` через `/sys/class/bsg/ufs-bsg0` (`SG_IO v4`).
+- Polkit `org.berlin.zpupe.policy`: дозволяє активній локальній сесії запускати `/usr/local/bin/rate-set` та `/usr/local/sbin/berlin-slot-switch` через `pkexec`.
+- Патч `zpupe-gnome-control-center.patch` для Droidian `gnome-control-center` (`64a9027`, гілка `group/101/updates`):
+  - У **Displays**: вибір частоти `48/60/90/120/144 Hz` через `pkexec /usr/local/bin/rate-set <hz> --apply` із діалогом підтвердження.
+  - Новий розділ **`zPuPe special`**: показує активний слот (`A`/`B` + `boot_lun_enabled`) та перемикає слот із підтвердженням і перезавантаженням.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
