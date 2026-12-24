@@ -1,0 +1,135 @@
+# Motorola Edge 20 (`berlin`, SM7325) — RW Dual-Boot та Cold-Boot фікси
+
+> Цей документ об'єднує актуальну архітектуру постійного **RW dual-boot** (`/data/linux/root_image.img` + `berlin-dualboot-rw.img`) та всі cold-boot фікси в одному місці.
+
+## Пов'язана документація (вже існує)
+- Базовий огляд порту: `DROIDIAN_PORT_SUMMARY.md`
+- Опис підсистем:
+  - `dualboot/README.md`
+  - `lte/README.md`
+  - `voice/README.md`
+  - `camera/README.md`
+  - `gps/README.md`
+  - `bt/README.md`
+- Безпека розділів: `PARTITION-SAFETY.md`
+- Публічний GitHub-репозиторій: [`droidian-adaptation-berlin`](https://github.com/TaZ1kS/droidian-adaptation-berlin) (`TaZ1kS/droidian-adaptation-berlin`)
+
+---
+
+## 1. Архітектура RW Dual-Boot
+
+### Образ завантаження: `berlin-dualboot-rw.img`
+Збирається скриптом [`patch-boot-rw-rootfs.py`](./patch-boot-rw-rootfs.py) на базі `berlin-dualboot-ipa-return.img` (еталон залишається недоторканим).
+
+Основні зміни в `initramfs` (`test-droidian-init.sh` та `wifi-v26/setup.sh`):
+1. **Монтування `userdata` (`sde27`, `f2fs`) у `rw`:** `rw,nodev,nosuid,noexec`.
+2. **Пряме монтування образу без RAM `overlayfs`:** шукає `/droidian/userdata/linux/root_image.img` (fallback `rootfs.img`), підключає `/dev/loop0` і монтує `ext4` з `rw,noatime` напряму в `/droidian/root`.
+3. **Встановлення `berlin-audio-early` після монтування `$root`:** юніт і udev-правила копіюються безпосередньо в корінь Linux.
+4. **Ідемпотентність між перезавантаженнями:**
+   - `/var/lib/lxc/android/config` зберігається в `config.berlin-orig` і щоразу відновлюється перед повторним додаванням рядків.
+   - `wifi-v26/setup.sh`: `ln -s` замінено на `ln -sf` для `berlin-wifi.service` (щоб не падало з `File exists`).
+   - `berlin-v29-overlay`: `cp -a` замінено на `cp -af` (щоб не падало на існуючих symlink-ах).
+5. **Pre-systemd VINTF:** XML-маніфести з `/usr/share/berlin-fix/vintf/*.xml` копіюються у `$vintf/manifest/` **до** запуску `systemd` (забезпечує холодний старт камери).
+6. **Виправлення `berlin-wait-hwc`:** замість порівняння `/proc/<pid>/exe -ef ...` (ламалося через різні `st_dev` між `overlayfs`) пошук `vendor.qti.hardware.display.composer-service` виконується за `/proc/<pid>/cmdline`.
+7. **Тиша в консолі:** вилучено автозапуск `berlin-boot-status.service`, `berlin-graphics-diagnostics.service`, `berlin-power-diagnostics.service` із `multi-user.target.wants`, щоб прибрати флуд на `/dev/ttyGS0`.
+
+### Образ кореня: `/data/linux/root_image.img` (32 GiB `ext4`)
+- База: `v32` (`rootfs-api33.zip`), розширений до `32G` (`truncate` + `e2fsck -fy` + `resize2fs`).
+- Патч образу: [`inject-root-image.py`](./inject-root-image.py) + пакет `berlin-fix_0.1_arm64.deb` ([`build-dev-fixes.py`](./build-dev-fixes.py)).
+- **`/usr/lib/berlin-guard/guard.py` (Варіант 2):** `sde27` (`userdata`) знаходиться на фізичному диску `sde`, тому `guard.py` перевіряє `w=0` на дисках `abcf` та `ro=1` на `sdd`, `sde2` (`persist`) і всіх EFS-розділах (`sdd14`, `sde12`, `sde13`, `sde14`), не вимагаючи `ro=1` для всього `sde`.
+- **`berlin-mm-gps.py` (`99-berlin-zz-gps.conf`):** аналогічно виключено весь диск `sde` з `PROTECTED_DISKS` та `ALL_LUNS`, але збережено сувору перевірку `ro=1 w=0 sec=0` для `sdd14`, `sde12`, `sde13`, `sde14`, `sde2` і `sdd`. Ім'я drop-in `99-berlin-zz-gps.conf` обрано так, щоб перекривати старий `99-berlin-mm.conf` із `v32`.
+
+---
+
+## 2. Консоль налагодження
+
+- Скрипт: [`console-sync-fixed.py`](./console-sync-fixed.py)
+- Підключається **виключно** до Berlin CDC ACM (`0525:a4a7`, serial `berlin-ram-probe`), не чіпаючи сторонній `/dev/ttyACM0`.
+- Перед синхронізацією надсилає `BERLIN_CONNECT\n` і відновлює налаштування `ttyGS0`.
+- Перед кожною командою перевіряє інваріант EFS (`sdd14`, `sde12`, `sde13`, `sde14`: `writes=0`, `sectors=0`).
+
+---
+
+## 3. Bluetooth (cold boot + перемикач вимк/увімк)
+
+Активні юніти після холодного старту:
+- `berlin-bt-setup.service` (+ drop-in `berlin-bt-setup.service.d/10-startup-retry.conf`: `StartLimitIntervalSec=0`, `After=berlin-audio-early.service`, `Restart=on-failure`, `RestartSec=5s`) — завантажує `hci_vhci.ko`, прокидає `btpower`/`btfmslim`/`ttyHS0`, монтує прошивки з `sdd16` (`bluetooth_a`) read-only у tmpfs, записує `berlin-bluetooth.xml`, робить `rfkill unblock bluetooth`.
+- `berlin-bt-persistent.service` (`berlin-bt-persistent.service`) — запускає `android.hardware.bluetooth@1.0-service-qti` через `berlin-bt-hal.sh`. Додано `StartLimitIntervalSec=0` і `RestartSec=1` (замість `3`), щоб повторні вимк/увімк не впиралися в ліміт перезапусків.
+- `bluebinder.service.d/99-berlin-bt.conf` — залежить від `berlin-bt-persistent.service`, вимикає стандартні `ExecStartPre`/`ExecStartPost`.
+- `bluetooth.service` (`bluetoothd`) — піднімає `hci0` (`UP RUNNING PSCAN`, `Powered: yes`, `PowerState: on`).
+- PulseAudio автоматично завантажує `module-bluetooth-policy`, `module-bluetooth-discover`, `module-bluez5-discover`.
+
+> **Відома особливість перемикача BT:** при вимкненні Bluetooth Qualcomm HAL завершується на `close()` (`bluebinder: ERROR: close reply: (nil), 2`, `Remote has died`). Після цього `berlin-bt-persistent` перезапускає HAL, а `bluebinder` через ~10–12 с сам відновлює `hci0` і навушники перепідключаються.
+
+*(Примітка: `berlin-bt-hal.service` залишено вимкненим/`inactive`, оскільки HAL запускає `berlin-bt-persistent.service`.)*
+
+---
+
+## 4. Живлення та усунення фризів (`power-fix/`)
+
+Першопричина лагів і зависань:
+1. Ядро стартувало з `scaling_governor=performance` на всіх 3 кластерах (`policy0`, `policy4`, `policy7`).
+2. User-сервіс `mobile-power-saver` (`org.adishatz.Mps`) мав `screen-off-power-saving=true`, `suspend-services=true`, `bluetooth-power-saving=true`, переводив CPU в `powersave` при гасінні екрана та заморожував через `cgroup.freeze=1` усі невиключені сервіси (включно з `gvfs-*` і частиною `berlin-*`).
+3. Демон `/usr/sbin/mobile-power-saver` на старті запам'ятовував поточний `scaling_governor` як дефолтний (`performance` замість `schedutil`).
+
+Фікс закріплено в [`power-fix/`](./power-fix/) (`SHA256SUMS`):
+- **`berlin-cpu-governor.service` + `berlin-cpu-governor.sh`** (`/etc/systemd/system/`, `/usr/local/libexec/`):
+  - `Before=phosh.service display-manager.service` — виставляє `schedutil` на `policy0`, `policy4`, `policy7` **до** запуску `mobile-power-saver`.
+- **`99-berlin-power.gschema.override`** (`/usr/share/glib-2.0/schemas/`):
+  - `screen-off-power-saving=false`
+  - `suspend-services=false`
+  - `bluetooth-power-saving=false`
+  - Зберігає всі існуючі виключення з `10_mobile_power_saver_droidian_phosh.gschema.override` та `99-berlin-haptics.gschema.override`, плюс додає всі 7 `gvfs-*` юнітів і критичні `berlin-*` сервіси (`berlin-bt-setup`, `berlin-bt-persistent`, `berlin-camera`, `berlin-audio-persist`, `berlin-netmgrd`, `berlin-efs-guard`, `berlin-persist-shadow`, `lxc@android`, `geoclue`).
+  - Після встановлення виконати `glib-compile-schemas --strict /usr/share/glib-2.0/schemas` (також автоматично виконується в `test-droidian-init.sh`).
+
+---
+
+## 5. Інші підсистеми на холодному старті
+
+| Підсистема | Юніт / конфіг | Очікуваний стан |
+| --- | --- | --- |
+| EFS Guard | `berlin-efs-guard.service` | `active`, `sdd`/`sdd14`/`sde12..14`/`sde2`: `ro=1 w=0 sec=0` |
+| Persist shadow | `berlin-persist-shadow.service` | `active` (адаптовано під записуваний `/data`) |
+| Android LXC + HWC | `lxc@android.service`, `android-service@hwcomposer.service` | `active` |
+| UI | `phosh.service` | `active` |
+| Wi-Fi | `berlin-wifi.service` | `active`, `wlan0` `UP` |
+| LTE / Модем | `berlin-netmgrd.service`, `ModemManager.service` (`berlin-mm-gps.py`) | `active`, `state: connected`, `access tech: lte`, `rmnet_data0` піднято |
+| GPS | `geoclue.service`, `/etc/geoclue/conf.d/99-berlin-gps.conf` | `active` |
+| Камера | `berlin-camera.service` | `active`, pre-systemd VINTF |
+| Аудіо / Дзвінки | `berlin-audio-early.service`, `berlin-audio-persist.service` (`99-berlin-no-35mm.conf`, `audio_policy_configuration.xml`), `calls-daemon` (user), `callaudiod`, `99-berlin-calls.gschema.override` | `active`, `module-droid-card` (`rate=48000 voice_virtual_stream=true`), `autoload-plugins=['mm', 'sip']` (`libmm.so` завантажено), профілі `voicecall`, `output-earpiece`, `output-speaker` |
+
+### Фікс GNOME Calls (`calls-fix/`)
+У `10_droidian-phosh-default-settings.gschema.override` за замовчуванням стояло `autoload-plugins=['ofono', 'sip']`, через що дзвонилка не бачила `ModemManager` (`berlin-mm-gps.py`) і писала, що телефон не зареєстровано в мережі.
+- `99-berlin-calls.gschema.override` (`/usr/share/glib-2.0/schemas/`): перекриває на `autoload-plugins=['mm', 'sip']` (`SHA256SUMS`).
+- Після встановлення: `glib-compile-schemas --strict /usr/share/glib-2.0/schemas`, `gsettings reset org.gnome.Calls autoload-plugins`, перезапуск `calls-daemon.service`.
+- Перевірка: у `/proc/<pid_gnome_calls>/maps` має бути `calls/plugins/provider/mm/libmm.so`.
+- **Статус:** голосові дзвінки підтверджено користувачем на холодному старті (`працює`).
+
+---
+
+## 6. Швидкий чекліст перевірки після холодного старту
+
+```sh
+python3 work/berlin/dualboot/console-sync-fixed.py --reconnect --timeout 35 -c '
+df -h / | tail -n 1
+grep " / " /proc/mounts
+for d in sdd sdd14 sde12 sde13 sde14 sde2; do
+  ro=$(cat /sys/class/block/$d/ro)
+  set -- $(cat /sys/class/block/$d/stat)
+  echo "$d ro=$ro w=$5 sec=$7"
+done
+for p in /sys/devices/system/cpu/cpufreq/policy*; do
+  echo "${p##*/}=$(cat $p/scaling_governor)"
+done
+find /sys/fs/cgroup -name cgroup.freeze -exec grep -H 1 {} + 2>/dev/null || echo "FROZEN=NONE"
+for u in berlin-efs-guard berlin-persist-shadow lxc@android android-service@hwcomposer phosh berlin-wifi berlin-audio-early berlin-audio-persist berlin-netmgrd ModemManager geoclue berlin-camera berlin-cpu-governor berlin-bt-setup berlin-bt-persistent bluebinder bluetooth; do
+  printf "%-25s %s\n" "$u" "$(systemctl is-active $u 2>&1 || true)"
+done
+'
+```
+
+## 7. Правила безпеки та комітів
+- **Еталони недоторканні** (`v31`, `v32`, `dualboot/rootfs.img`, `dualboot/berlin-dualboot*.img`).
+- **EFS / Modem — лише Read-Only** (`sdd`, `sdd14`, `sde12`, `sde13`, `sde14`, `sde2`: `ro=1 w=0 sec=0`).
+- **Перед будь-яким ребутом:** завжди виконувати `sync`.
+- **Публічні коміти в `TaZ1kS/droidian-adaptation-berlin`:** лише чисті скрипти, юніти та документація — без серійних номерів, IMSI, IMEI, номерів телефонів, Wi-Fi SSID, паролів, токенів, сирих GPS-координат і приватних IP.
