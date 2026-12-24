@@ -53,7 +53,7 @@
 ## 3. Bluetooth (cold boot + перемикач вимк/увімк)
 
 Активні юніти після холодного старту:
-- `berlin-bt-setup.service` (+ drop-in `berlin-bt-setup.service.d/10-startup-retry.conf`: `StartLimitIntervalSec=0`, `After=berlin-audio-early.service`, `Restart=on-failure`, `RestartSec=5s`) — завантажує `hci_vhci.ko`, прокидає `btpower`/`btfmslim`/`ttyHS0`, монтує прошивки з `sdd16` (`bluetooth_a`) read-only у tmpfs, записує `berlin-bluetooth.xml`, робить `rfkill unblock bluetooth`.
+- `berlin-bt-setup.service` (+ drop-in `berlin-bt-setup.service.d/10-startup-retry.conf`: `StartLimitIntervalSec=0`, `After=berlin-audio-early.service`, `Restart=on-failure`, `RestartSec=5s`) — `berlin-bt-setup.sh` чекає появи `/system/bin/init second_stage` до `30 с` (крок `0.5 с`, щоб не зривати `Requires=` для `berlin-bt-persistent` і `bluebinder` на старті), завантажує `hci_vhci.ko`, прокидає `btpower`/`btfmslim`/`ttyHS0`, монтує прошивки з `sdd16` (`bluetooth_a`) read-only у tmpfs, записує `berlin-bluetooth.xml`, робить `rfkill unblock bluetooth`.
 - `berlin-bt-persistent.service` (`berlin-bt-persistent.service`) — запускає `android.hardware.bluetooth@1.0-service-qti` через `berlin-bt-hal.sh`. Встановлено `StartLimitIntervalSec=0`, `Restart=always`, `RestartSec=0.2`, а в `berlin-bt-hal.sh` перед запуском HAL виставляється `persist.vendor.service.bdroid.sibs false`.
 - `bluebinder.service.d/99-berlin-bt.conf` — залежить від `berlin-bt-persistent.service`, вимикає стандартні `ExecStartPre`/`ExecStartPost`.
 - `bluetooth.service` (`bluetoothd`) — піднімає `hci0` (`UP RUNNING PSCAN`, `Powered: yes`, `PowerState: on`).

@@ -8,7 +8,14 @@ for name in vhci rfkill; do
         mknod -m 0666 "/dev/$name" c "$major" "$minor"
     fi
 done
-pid=$(pgrep -f '^/system/bin/init second_stage$' | head -n 1)
+pid=
+i=0
+while [ -z "$pid" ] && [ "$i" -lt 60 ]; do
+    pid=$(pgrep -f '^/system/bin/init second_stage$' | head -n 1 || true)
+    [ -n "$pid" ] && break
+    sleep 0.5
+    i=$((i + 1))
+done
 [ -n "$pid" ]
 for dev in sdd14 sde12 sde13 sde14 sde2; do
     read -r r < "/sys/class/block/$dev/ro"
