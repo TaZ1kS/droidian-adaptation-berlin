@@ -1,0 +1,13 @@
+[Unit]
+Description=Підготовка Bluetooth Motorola Berlin
+Requires=lxc@android.service berlin-efs-guard.service
+After=lxc@android.service berlin-efs-guard.service
+Before=berlin-bt-hal.service bluebinder.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/berlin-bt-setup.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
