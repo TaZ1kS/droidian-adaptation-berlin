@@ -95,6 +95,12 @@ WIFI_LN_NEW = b"""ln -sf ../berlin-wifi.service "$units/multi-user.target.wants/
 V29_CP_OLD = b"""cp -a /berlin-v29-overlay/. "$root/\""""
 V29_CP_NEW = b"""cp -af /berlin-v29-overlay/. "$root/\""""
 
+VENDOR_SLOT_OLD = b"""grep -Eq '(^| )androidboot.slot_suffix=_a( |$)' /proc/cmdline"""
+VENDOR_SLOT_NEW = b"""grep -Eq '(^| )androidboot.slot_suffix=_[ab]( |$)' /proc/cmdline"""
+
+WIFI_FW_SLOT_OLD = b"""grep -qw 'androidboot.slot_suffix=_a' /proc/cmdline"""
+WIFI_FW_SLOT_NEW = b"""grep -Eq '(^| )androidboot.slot_suffix=_[ab]( |$)' /proc/cmdline"""
+
 EARLY_UPPER_OLD = b"""mkdir -p /droidian/upper/opt/berlin-audio-early /droidian/upper/etc/systemd/system/lxc@android.service.wants
 cp -a /berlin-audio-early/. /droidian/upper/opt/berlin-audio-early/
 cp /berlin-audio-early/berlin-audio-early.service /droidian/upper/etc/systemd/system/
@@ -155,6 +161,10 @@ def patch_cpio(archive, rate_so=None):
             found = True
         elif clean_name == b"wifi-v26/setup.sh":
             data = replace_once(data, WIFI_LN_OLD, WIFI_LN_NEW)
+        elif clean_name == b"vendor-readonly":
+            data = replace_once(data, VENDOR_SLOT_OLD, VENDOR_SLOT_NEW)
+        elif clean_name == b"wifi-v26/firmware.sh":
+            data = replace_once(data, WIFI_FW_SLOT_OLD, WIFI_FW_SLOT_NEW)
         elif rate_so is not None and clean_name == b"berlin-v29-overlay/usr/local/lib/libberlin_rate.so":
             data = rate_so
         header = header[:54] + f"{len(data):08x}".encode() + header[62:]

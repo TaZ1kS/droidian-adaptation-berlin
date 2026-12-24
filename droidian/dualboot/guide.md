@@ -32,6 +32,7 @@
 5. **Pre-systemd VINTF:** XML-маніфести з `/usr/share/berlin-fix/vintf/*.xml` копіюються у `$vintf/manifest/` **до** запуску `systemd` (забезпечує холодний старт камери).
 6. **Виправлення `berlin-wait-hwc`:** замість порівняння `/proc/<pid>/exe -ef ...` (ламалося через різні `st_dev` між `overlayfs`) пошук `vendor.qti.hardware.display.composer-service` виконується за `/proc/<pid>/cmdline`.
 7. **Тиша в консолі:** вилучено автозапуск `berlin-boot-status.service`, `berlin-graphics-diagnostics.service`, `berlin-power-diagnostics.service` із `multi-user.target.wants`, щоб прибрати флуд на `/dev/ttyGS0`.
+8. **Підтримка слота `b` (A/B дуалбут):** у `vendor-readonly` і `wifi-v26/firmware.sh` дозволено `androidboot.slot_suffix=_[ab]` замість жорсткого `_a` (монтування `vendor`/`firmware` залишається строго read-only).
 
 ### Образ кореня: `/data/linux/root_image.img` (32 GiB `ext4`)
 - База: `v32` (`rootfs-api33.zip`), розширений до `32G` (`truncate` + `e2fsck -fy` + `resize2fs`).
