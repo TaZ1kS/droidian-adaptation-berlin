@@ -516,7 +516,7 @@ index 0000000..13c42e6
 +</interface>
 diff --git i/panels/zpupe-special/gnome-zpupe-special-panel.desktop.in w/panels/zpupe-special/gnome-zpupe-special-panel.desktop.in
 new file mode 100644
-index 0000000..2433708
+index 0000000..497f10b
 --- /dev/null
 +++ w/panels/zpupe-special/gnome-zpupe-special-panel.desktop.in
 @@ -0,0 +1,12 @@
@@ -529,7 +529,7 @@ index 0000000..2433708
 +Type=Application
 +NoDisplay=true
 +StartupNotify=true
-+Categories=GNOME;GTK;Settings;X-GNOME-Settings-Panel;X-GNOME-SystemSettings;
++Categories=GNOME;GTK;Settings;X-GNOME-Settings-Panel;X-GNOME-DevicesSettings;
 +OnlyShowIn=GNOME;Unity;
 +Keywords=slot;dualboot;ab;berlin;zpupe;special;reboot;
 diff --git i/panels/zpupe-special/meson.build w/panels/zpupe-special/meson.build
@@ -586,7 +586,7 @@ index 0000000..c2371cd
 +  </gresource>
 +</gresources>
 diff --git i/shell/main-droidian.c w/shell/main-droidian.c
-index 326ee8e..0b7e01e 100644
+index 326ee8e..26f5a00 100644
 --- i/shell/main-droidian.c
 +++ w/shell/main-droidian.c
 @@ -83,6 +83,7 @@ extern GType cc_fingerprint_panel_get_type (void);
@@ -605,11 +605,14 @@ index 326ee8e..0b7e01e 100644
  };
  
  
-@@ -159,6 +161,7 @@ static gchar * const droidian_panel_order[] = {
-   "privacy",
-   "fingerprint",
-   "droidian-encryption",
+@@ -132,6 +134,10 @@ static gchar * const droidian_panel_order[] = {
+ 
+   "separator",
+ 
 +  "zpupe-special",
-   "system",
-   "reset-settings",
- };
++
++  "separator",
++
+   "background",
+   "display",
+   "sound",
