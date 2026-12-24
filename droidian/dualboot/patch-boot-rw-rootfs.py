@@ -125,7 +125,7 @@ def replace_once(data, old, new):
     return data.replace(old, new, 1)
 
 
-def patch_cpio(archive):
+def patch_cpio(archive, rate_so=None):
     pos = 0
     output = bytearray()
     found = False
@@ -155,6 +155,8 @@ def patch_cpio(archive):
             found = True
         elif clean_name == b"wifi-v26/setup.sh":
             data = replace_once(data, WIFI_LN_OLD, WIFI_LN_NEW)
+        elif rate_so is not None and clean_name == b"berlin-v29-overlay/usr/local/lib/libberlin_rate.so":
+            data = rate_so
         header = header[:54] + f"{len(data):08x}".encode() + header[62:]
         output.extend(pad(header + name, 4))
         output.extend(pad(data, 4))
@@ -182,7 +184,11 @@ def main():
     if any(image[offset + ramdisk_size :]):
         raise ValueError("Unexpected trailing data after ramdisk")
 
-    rebuilt = ramdisk[:4] + gzip.compress(patch_cpio(gzip.decompress(ramdisk[4:])), mtime=0)
+    rate_path = Path(__file__).with_name("rate-fix") / "libberlin_rate.so"
+    rate_so = rate_path.read_bytes() if rate_path.is_file() else None
+    if rate_so is not None:
+        print(f"Embedding {rate_path.name} ({len(rate_so)} B)")
+    rebuilt = ramdisk[:4] + gzip.compress(patch_cpio(gzip.decompress(ramdisk[4:]), rate_so=rate_so), mtime=0)
     prefix = bytearray(image[:offset])
     struct.pack_into("<I", prefix, 12, len(rebuilt))
     args.output.write_bytes(bytes(prefix) + pad(rebuilt, PAGE))

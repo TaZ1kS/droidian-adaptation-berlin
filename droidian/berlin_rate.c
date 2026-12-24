@@ -54,5 +54,23 @@ void *hwc2_compat_display_get_active_config(void *display) {
  double delta=2.000001; for(size_t i=0;i<n;i++){struct cfg *c=&modes[i]; if(c->width!=current->width||c->height!=current->height)continue; double d=1e9/(double)c->period-hz; if(d<0)d=-d; if(d<delta){delta=d;best=c;}}
  if(!best){fprintf(stderr,"[berlin-rate] no matching config for %ld Hz\n",hz);return original(display);}
  int switched=0; if(best->id!=cur){int rc=set(composer,disp,best->id); fprintf(stderr,"[berlin-rate] setActiveConfig(%u) -> rc=%d\n",best->id,rc); switched=(rc==0);}else fprintf(stderr,"[berlin-rate] config %u already active\n",cur);
- void *result=original(display); if(!result&&switched){int rc=set(composer,disp,cur);fprintf(stderr,"[berlin-rate] rollback config %u rc=%d\n",cur,rc);result=original(display);} return result;
+ void *result=original(display); if(!result&&switched){int rc=set(composer,disp,cur);fprintf(stderr,"[berlin-rate] rollback config %u rc=%d\n",cur,rc);result=original(display);}
+ if(result&&switched&&best->id!=cur){
+  char *r=result;
+  for(size_t off=0;off+16<=36;off+=4){
+   int32_t w=0,h=0; memcpy(&w,r+off,4); memcpy(&h,r+off+4,4);
+   if(w==current->width&&h==current->height){
+    size_t poff=(off+8+7)&~(size_t)7;
+    if(poff+8<=40){
+     int64_t p=0; memcpy(&p,r+poff,8);
+     if(p==current->period){
+      memcpy(r+poff,&best->period,8);
+      fprintf(stderr,"[berlin-rate] updated returned vsync %" PRId64 " -> %" PRId64 "\n",p,best->period);
+      break;
+     }
+    }
+   }
+  }
+ }
+ return result;
 }

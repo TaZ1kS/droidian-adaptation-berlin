@@ -120,6 +120,13 @@
 | `berlin-audio-persist.service` | `71.48 с` (готовий на `79.67 с`) | **`15.30 с`** (готовий на `23.45 с`) |
 | `ModemManager.service` | `68.08 с` (готовий на `76.77 с`) | **`28.44 с`** (готовий на `37.05 с`) |
 
+### 144 Гц на першому холодному старті (`rate-fix/`)
+Раніше `libberlin_rate.so` викликав `setActiveConfig(1) -> rc=0` (`144.00 Hz`), але `hwc2_compat_display_get_active_config()` одразу повертав кешовану структуру зі старим `vsync=20833333` (`48.00 Hz`).
+- Патч у `berlin_rate.c` (`SHA256SUMS`): після успішного `setActiveConfig()` оновлює поле `vsyncPeriod` у поверненій структурі `HWC2DisplayConfig` на `best->period`.
+- Зібраний `libberlin_rate.so` вшивається прямо в `berlin-dualboot-rw.img` через `patch-boot-rw-rootfs.py` (замінює копію в `berlin-v29-overlay/usr/local/lib/libberlin_rate.so`).
+- Підтверджено на холодному старті без перезапуску `phosh`:
+  `[berlin-rate] updated returned vsync 20833333 -> 6944444`, `Phoc: 144.00 Hz (vsync 6944444, ns)`, `refresh=144000`.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
