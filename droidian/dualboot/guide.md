@@ -54,12 +54,12 @@
 
 Активні юніти після холодного старту:
 - `berlin-bt-setup.service` (+ drop-in `berlin-bt-setup.service.d/10-startup-retry.conf`: `StartLimitIntervalSec=0`, `After=berlin-audio-early.service`, `Restart=on-failure`, `RestartSec=5s`) — завантажує `hci_vhci.ko`, прокидає `btpower`/`btfmslim`/`ttyHS0`, монтує прошивки з `sdd16` (`bluetooth_a`) read-only у tmpfs, записує `berlin-bluetooth.xml`, робить `rfkill unblock bluetooth`.
-- `berlin-bt-persistent.service` (`berlin-bt-persistent.service`) — запускає `android.hardware.bluetooth@1.0-service-qti` через `berlin-bt-hal.sh`. Додано `StartLimitIntervalSec=0` і `RestartSec=1` (замість `3`), щоб повторні вимк/увімк не впиралися в ліміт перезапусків.
+- `berlin-bt-persistent.service` (`berlin-bt-persistent.service`) — запускає `android.hardware.bluetooth@1.0-service-qti` через `berlin-bt-hal.sh`. Встановлено `StartLimitIntervalSec=0`, `Restart=always`, `RestartSec=0.2`, а в `berlin-bt-hal.sh` перед запуском HAL виставляється `persist.vendor.service.bdroid.sibs false`.
 - `bluebinder.service.d/99-berlin-bt.conf` — залежить від `berlin-bt-persistent.service`, вимикає стандартні `ExecStartPre`/`ExecStartPost`.
 - `bluetooth.service` (`bluetoothd`) — піднімає `hci0` (`UP RUNNING PSCAN`, `Powered: yes`, `PowerState: on`).
 - PulseAudio автоматично завантажує `module-bluetooth-policy`, `module-bluetooth-discover`, `module-bluez5-discover`.
 
-> **Відома особливість перемикача BT:** при вимкненні Bluetooth Qualcomm HAL завершується на `close()` (`bluebinder: ERROR: close reply: (nil), 2`, `Remote has died`). Після цього `berlin-bt-persistent` перезапускає HAL, а `bluebinder` через ~10–12 с сам відновлює `hci0` і навушники перепідключаються.
+> **Фікс повільного перемикання BT (14–17 с → ~1.3 с):** раніше Qualcomm SIBS (`persist.vendor.service.bdroid.sibs`) переводив UART у сон через ~1 с простою, і на `BluetoothHci::close()` HAL не міг розбудити SoC (`unable wake up SOC`, `SoC RFR high`), запускав SSR і вбивав сам себе. Із `persist.vendor.service.bdroid.sibs false` у `berlin-bt-hal.sh` закриття проходить чисто (`BluetoothHci::close, finish cleanup` за ~121 мс), а повторне ввімкнення `hci0` займає **`1.31–1.36 с`** без рестартів HAL (`NRestarts` не зростає). *(Для тестування через sysfs пам'ятати: `/sys/class/rfkill/rfkill*/state` приймає `0` = вимкнути/block, `1` = увімкнути/unblock.)*
 
 *(Примітка: `berlin-bt-hal.service` залишено вимкненим/`inactive`, оскільки HAL запускає `berlin-bt-persistent.service`.)*
 
