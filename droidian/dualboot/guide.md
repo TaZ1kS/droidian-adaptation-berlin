@@ -153,6 +153,13 @@
 - Скрипт `patch-voice-speaker.py` створює `/usr/local/share/berlin-voice/mixer_paths.xml` із підвищеним підсиленням у `<path name="voice-speaker">`: `SPK Digital PCM Volume=849` (+16 дБ) та `SPK AMP PCM Gain=19`.
 - Drop-in `99-berlin-voice-speaker.conf` у `/etc/systemd/system/berlin-audio-persist.service.d/` підміняє `BindReadOnlyPaths` на `/usr/local/share/berlin-voice/mixer_paths.xml` (аналогічно до `99-berlin-no-35mm.conf`).
 
+### SMS через QMI WMS (`sms-fix/berlin-mm-gps.py`)
+Раніше `berlin-mm-gps.py` не експортував `org.freedesktop.ModemManager1.Modem.Messaging` та `Sms`, через що `mmcli` і `chatty` не бачили підтримки SMS.
+- У `berlin-mm-gps.py` (базується на `gps/berlin-mm-gps.py` з RW-userdata інваріантами `PROTECTED_DISKS=("sdd",)`) додано:
+  - Кодек 3GPP TS 23.040 PDU: GSM-7 (включно з розширеними символами `€{}`), UCS-2 (українська кирилиця), 8-бітні бінарні SMS, багаточастинні UDH (`0x00`/`0x08`) та алфавітно-цифрові імена відправників (`0xD0`, напр. `Kyivstar`).
+  - QMI WMS клієнт (`svc=5`): `SET_EVENT_REPORT` (`0x0001`), `SEND_ACK` (`0x0040`), `LIST_MESSAGES` (`0x0031`, TLV `0x11` = GW), `RAW_READ` (`0x0022`), `RAW_SEND` (`0x0020`), `DELETE` (`0x0024`).
+  - D-Bus інтерфейси `Modem.Messaging` (`List`, `Create`, `Delete`, `Added`, `Deleted`, `SupportedStorages=[1,2]`, `DefaultStorage=2`) і `Sms` (`Send`, `Store`, усі стандартні властивості). Логи не виводять номери телефонів чи текст повідомлень.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
