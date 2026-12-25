@@ -258,6 +258,16 @@
 - **Перевірено на телефоні:** `berlin-dt2w.service` і `berlin-power-wake.service` — `active`; `mobile-settings.service` автоматично синхронізує `touchpanel-double-tap=True` через D-Bus; D-Bus `Set false → 48` переводить панель у `Deepsleep mode`, `Set true → 49` — у `Gesture mode` (`enable double gesture mode`); `dmesg` фіксує `[ FTS ] fts_gesture_event_handler: double tap !`, `phoc` — `Keycode 143 pressed. is_wakeup=1` → `set_power_mode: enable 1`; EFS `sdd/sdd14/sde12..14/sde2` — `ro=1 w=0 sec=0`, `sdf14` — `w=0 sec=0`.
 - **Підтверджено користувачем:** пробудження подвійним дотиком і перемикач **Double tap wake up** у Налаштуваннях працюють стабільно.
 
+### Апаратний скріншот (`Vol- + Power`) і затримка скріншота меню живлення (`screenshot-fix/`)
+- **Апаратний скріншот (`Vol- + Power`):**
+  - `berlin-hwkeys.py` (`/usr/local/libexec/berlin-hwkeys.py`) + `berlin-hwkeys.service` (`enabled`, `active`): перехоплює `qpnp_pon` (`event0`) через `EVIOCGRAB` і прокидає звичайні події `KEY_POWER` / `KEY_VOLUMEDOWN` через віртуальний `uinput`-пристрій `berlin-hwkeys-uinput` (`ID_INPUT=1`, `ID_INPUT_KEY=1`, без `ID_INPUT_KEYBOARD=1`, щоб не ховалась екранна клавіатура).
+  - Оскільки `/dev` змонтований як звичайний `tmpfs`, скрипт сам створює `/dev/input/eventN` через `os.mknod` із групою `input` (`0660`) і викликає `udevadm trigger --action=add`.
+  - При одночасному натисканні `Vol-` (`114`) і `Power` (`116`) у вікні `150 мс` (коли підсвітка активна, `bl_power == 0`) гасить обидві кнопки й надсилає `KEY_LEFTSHIFT + KEY_SYSRQ` (`<Shift>Print`) для нативного скріншота Phosh без вимкнення екрана чи зміни гучності.
+- **Затримка скріншота з меню живлення Phosh:**
+  - `berlin-phosh-screenshot-delay.c` компілюється в `/usr/local/lib/libberlin_phosh_screenshot_delay.so` (`-shared -fPIC -O2`, `gio-2.0`, `-ldl`) і підключається через `/etc/systemd/user/mobi.phosh.Shell.service.d/90-berlin-screenshot-delay.conf` (каталог `0755`).
+  - Перехоплює `g_action_map_add_action_entries` лише в процесі `/usr/libexec/phosh` (і видаляє себе з `LD_PRELOAD`, щоб дочірні процеси її не успадковували): для дії `screenshot` у меню живлення спочатку одразу закриває меню через `power.toggle-menu`, а через `400 мс` викликає оригінальний обробник скріншота.
+- **Підтверджено користувачем:** обидва способи скріншота (`Vol- + Power` та меню живлення без самого меню на знімку) працюють ідеально.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту

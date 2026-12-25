@@ -1,0 +1,13 @@
+[Unit]
+Description=Berlin hardware key chord handler (Vol- + Power screenshot)
+After=systemd-udevd.service
+Before=phosh.service berlin-power-wake.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/libexec/berlin-hwkeys.py
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
