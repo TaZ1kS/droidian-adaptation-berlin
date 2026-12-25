@@ -140,7 +140,7 @@ def restore_persistent_state() -> None:
         os.chown(extra, 1000, 1000)
         os.chmod(extra, 0o700)
     STUB_DST_DIR.mkdir(parents=True, exist_ok=True)
-    for name in ("libssd.so", "libberlin_rpmb_bootdev.so"):
+    for name in ("libssd.so", "libberlin_rpmb_bootdev.so", "libberlin_km_init.so", "libberlin_gk_fix.so"):
         src = STUB_SRC_DIR / name
         dst = STUB_DST_DIR / name
         if not src.is_file():
@@ -194,6 +194,27 @@ def wait_for_listeners(pid: str, timeout: float = 20.0) -> None:
             return
         time.sleep(0.3)
     raise TimeoutError("vendor.sys.listeners.registered did not become true")
+
+
+def init_keymaster_hmac(pid: str) -> None:
+    log("initializing Keymaster 4.1 shared HMAC key")
+    res = subprocess.run(
+        nsenter_cmd(
+            pid,
+            "/system/bin/env",
+            "PATH=/vendor/bin:/system/bin",
+            "ANDROID_ROOT=/system",
+            "ANDROID_DATA=/data",
+            "LD_LIBRARY_PATH=/vendor/lib64:/vendor/lib64/hw:/system/lib64",
+            "LD_PRELOAD=/data/vendor/qsee-stubs/libberlin_km_init.so",
+            "/vendor/bin/hw/android.hardware.keymaster@4.1-service-qti",
+        ),
+        timeout=15,
+        check=False,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"Keymaster HMAC init failed with exit code {res.returncode}")
+    log("Keymaster 4.1 shared HMAC initialized")
 
 
 def wait_for_binder_service(fqname: str, timeout: float = 15.0) -> None:
@@ -280,6 +301,9 @@ def main() -> int:
         )
         wait_for_listeners(pid)
 
+        # 1b. Initialize Keymaster 4.1 TA shared HMAC key (required by gatekeeper@1.0)
+        init_keymaster_hmac(pid)
+
         # 2. gatekeeper@1.0-service-qti
         start_daemon(
             "gatekeeper@1.0",
@@ -290,6 +314,7 @@ def main() -> int:
                 "ANDROID_ROOT=/system",
                 "ANDROID_DATA=/data",
                 "LD_LIBRARY_PATH=/vendor/lib64:/vendor/lib64/hw:/system/lib64",
+                "LD_PRELOAD=/data/vendor/qsee-stubs/libberlin_gk_fix.so",
                 "/vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti",
             ),
         )
