@@ -290,7 +290,11 @@
   - `dumpsys SurfaceFlinger`: **`GLES: Qualcomm, Adreno (TM) 642L, OpenGL ES 3.2 V@0530.54`**.
   - `surfaceflinger`, `composer@2.1`, `configstore@1.1`, `keymaster@4.0`, `gatekeeper@1.0`, `audio.service`, `audioserver`, `zygote64`, `system_server`, `com.android.systemui`, `com.android.launcher3` працюють; `ping` до зовнішнього хосту — `0% loss`.
   - Halium `lxc@android` (`RUNNING`), усі сервіси хосту (`active`), `sink.primary_output`, захист EFS `sdd/sdd14/sde12..14/sde2` (`ro=1 stat=0/0`), `sdf14` (`0/0`).
-- **Відомі дрібниці:** фоновий `com.android.nfc` перезапускається через відсутній NFC HAL; 32-бітний `zygote` (secondary) один раз логує `trace_marker` (64-бітний `zygote64` і всі 64-бітні додатки працюють чисто).
+- **Відомі дрібниці:** 32-бітний `zygote` (secondary) один раз логує `trace_marker` (64-бітний `zygote64` і всі 64-бітні додатки працюють чисто).
+- **Агресивне автоприсипляння (`berlin-waydroid-autofreeze`) та вимкнення `com.android.nfc`:**
+  - `com.android.nfc` вимкнено всередині Waydroid (`pm disable-user --user 0 com.android.nfc`), щоб прибрати фоновий цикл перезапусків кожні 5 с.
+  - `usr/local/src/berlin-waydroid/berlin-waydroid-autofreeze.c` (+ `wlr-foreign-toplevel-management-unstable-v1.xml`) компілюється в `/usr/local/libexec/berlin-waydroid-autofreeze` (`wayland-client` + `gio-2.0`) і запускається user-юнітом `/etc/systemd/user/berlin-waydroid-autofreeze.service` (`enabled`, ~1.2 MiB RAM, 0% CPU).
+  - Повністю event-driven: слухає `zwlr_foreign_toplevel_manager_v1` (вікна `app_id='Waydroid'`) і `org.gnome.ScreenSaver` (`ActiveChanged`). Через **5 с** у фоні / при блокуванні екрана викликає `id.waydro.ContainerManager.Freeze()` (`cgroup.freeze=1`, CPU падає з `18.7%` до **`0.00%`**); при поверненні у вікно Waydroid миттєво викликає `Unfreeze()`.
 
 ---
 
