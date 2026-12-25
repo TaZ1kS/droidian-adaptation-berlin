@@ -201,6 +201,15 @@
 - Розрахунок `AccelerometerOrientation` (`normal`, `left-up`, `right-up`, `bottom-up`): flat deadzone `horiz < 4.5` (та фільтр `|g| >= 8.5` при початковому читанні, щоб уникнути хибного `right-up` на першому нестабілізованому семплі `z=7.437`), гістерезис `1.35×` та дебаунс `0.25 с`.
 - Перевірено на телефоні: `HasAmbientLight=true`, `HasAccelerometer=true`, `AccelerometerOrientation="normal"`, `LightLevel=156.82`, EFS `ro=1 w=0 sec=0`.
 
+### Кнопка пропозиції повороту в стилі Android (`rotate-button-fix/`, `settings-fix/`)
+Коли автоповорот заблоковано (`orientation-lock=true`) і екран розблоковано, при повороті пристрою знизу зліва на **2 секунди** з'являється кругла кнопка (48×48, `GtkLayerShell.Layer.OVERLAY`) для застосування нової орієнтації.
+- `zpupe-rotate-button.py` (`/usr/local/libexec/zpupe-rotate-button.py`, GTK3 + `GtkLayerShell 0.1` + `gi.require_version("Gdk", "3.0")`):
+  - Підписується на `ClaimAccelerometer()` лише коли `orientation-lock=true` і екран не заблоковано (`org.gnome.ScreenSaver`), звільняє акселерометр при розблокуванні автоповороту, блокуванні екрана або виході.
+  - Порівнює `AccelerometerOrientation` із поточним `transform` вбудованого екрана через `org.gnome.Mutter.DisplayConfig.GetCurrentState()` і по натисканню застосовує нову орієнтацію через `ApplyMonitorsConfig(..., method=1)`.
+- `zpupe-rotate-button.service` (`/etc/systemd/user/zpupe-rotate-button.service`): увімкнений для `graphical-session.target`.
+- Залежності: `libgtk-layer-shell0`, `gir1.2-gtklayershell-0.1`.
+- У `zpupe-gnome-control-center.patch` додано перемикач **`Rotation Suggestion Button`** (`AdwSwitchRow`) у розділ **`zPuPe special`**, який керує `systemctl --user enable/disable --now zpupe-rotate-button.service`. `gnome-control-center` перезібрано на телефоні з рідними прапорцями Droidian (`-Ddroidian=true -Dprivileged_group=sudo -Dlocation-services=enabled`).
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту

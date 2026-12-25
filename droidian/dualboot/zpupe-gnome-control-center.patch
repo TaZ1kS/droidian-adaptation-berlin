@@ -1,6 +1,6 @@
-diff --git i/panels/display/cc-display-panel.c w/panels/display/cc-display-panel.c
+diff --git c/panels/display/cc-display-panel.c w/panels/display/cc-display-panel.c
 index f790245..af933e2 100644
---- i/panels/display/cc-display-panel.c
+--- c/panels/display/cc-display-panel.c
 +++ w/panels/display/cc-display-panel.c
 @@ -105,6 +105,11 @@ struct _CcDisplayPanel
    AdwNavigationPage *display_settings_page;
@@ -145,9 +145,9 @@ index f790245..af933e2 100644
  }
  
  CcDisplayConfigManager *
-diff --git i/panels/display/cc-display-panel.ui w/panels/display/cc-display-panel.ui
+diff --git c/panels/display/cc-display-panel.ui w/panels/display/cc-display-panel.ui
 index 150f71c..bf3d1cf 100644
---- i/panels/display/cc-display-panel.ui
+--- c/panels/display/cc-display-panel.ui
 +++ w/panels/display/cc-display-panel.ui
 @@ -142,6 +142,30 @@
                    </object>
@@ -180,9 +180,9 @@ index 150f71c..bf3d1cf 100644
                  <!-- Touch Settings -->
                  <child>
                    <object class="AdwPreferencesGroup" id="touch_settings_group">
-diff --git i/panels/meson.build w/panels/meson.build
+diff --git c/panels/meson.build w/panels/meson.build
 index 8ec51ce..a65b004 100644
---- i/panels/meson.build
+--- c/panels/meson.build
 +++ w/panels/meson.build
 @@ -36,6 +36,7 @@ if enable_droidian
      'fingerprint',
@@ -192,12 +192,12 @@ index 8ec51ce..a65b004 100644
    ]
  endif
  
-diff --git i/panels/zpupe-special/cc-zpupe-special-panel.c w/panels/zpupe-special/cc-zpupe-special-panel.c
+diff --git c/panels/zpupe-special/cc-zpupe-special-panel.c w/panels/zpupe-special/cc-zpupe-special-panel.c
 new file mode 100644
-index 0000000..54919e5
+index 0000000..ab419df
 --- /dev/null
 +++ w/panels/zpupe-special/cc-zpupe-special-panel.c
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,355 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +
 +#include <config.h>
@@ -217,10 +217,12 @@ index 0000000..54919e5
 +
 +  AdwNavigationView *navigation_view;
 +  AdwActionRow      *ab_switching_row;
++  AdwSwitchRow      *rotate_button_row;
 +  AdwActionRow      *active_slot_row;
 +  AdwActionRow      *switch_slot_row;
 +  GtkButton         *switch_slot_button;
 +
++  gboolean       updating_rotate_switch;
 +  gchar         *current_slot;
 +  gchar         *target_slot;
 +};
@@ -385,6 +387,93 @@ index 0000000..54919e5
 +}
 +
 +static void
++refresh_rotate_button_state (CcZpupeSpecialPanel *self)
++{
++  g_autofree gchar *stdout_buf = NULL;
++  gint exit_status = 1;
++  gboolean enabled = FALSE;
++
++  if (g_spawn_command_line_sync ("systemctl --user is-enabled zpupe-rotate-button.service",
++                                 &stdout_buf,
++                                 NULL,
++                                 &exit_status,
++                                 NULL) &&
++      exit_status == 0 && stdout_buf != NULL)
++    {
++      g_strstrip (stdout_buf);
++      enabled = (g_strcmp0 (stdout_buf, "enabled") == 0);
++    }
++
++  self->updating_rotate_switch = TRUE;
++  adw_switch_row_set_active (self->rotate_button_row, enabled);
++  self->updating_rotate_switch = FALSE;
++}
++
++static void
++on_rotate_button_finished (GObject      *source,
++                           GAsyncResult *res,
++                           gpointer      user_data)
++{
++  CcZpupeSpecialPanel *self = CC_ZPUPE_SPECIAL_PANEL (user_data);
++  GSubprocess *proc = G_SUBPROCESS (source);
++  g_autoptr(GError) error = NULL;
++  g_autofree gchar *stderr_buf = NULL;
++
++  gtk_widget_set_sensitive (GTK_WIDGET (self->rotate_button_row), TRUE);
++
++  if (!g_subprocess_communicate_utf8_finish (proc, res, NULL, &stderr_buf, &error) ||
++      !g_subprocess_get_successful (proc))
++    {
++      refresh_rotate_button_state (self);
++      show_error_dialog (self,
++                         "Failed to update rotation button",
++                         (stderr_buf && *stderr_buf)
++                           ? stderr_buf
++                           : (error ? error->message : "systemctl returned an error"));
++      return;
++    }
++
++  refresh_rotate_button_state (self);
++}
++
++static void
++on_rotate_button_toggled (CcZpupeSpecialPanel *self)
++{
++  gboolean active;
++  g_autoptr(GError) error = NULL;
++  g_autoptr(GSubprocess) proc = NULL;
++
++  if (self->updating_rotate_switch)
++    return;
++
++  active = adw_switch_row_get_active (self->rotate_button_row);
++  gtk_widget_set_sensitive (GTK_WIDGET (self->rotate_button_row), FALSE);
++  proc = g_subprocess_new (G_SUBPROCESS_FLAGS_STDERR_PIPE,
++                           &error,
++                           "systemctl",
++                           "--user",
++                           active ? "enable" : "disable",
++                           "--now",
++                           "zpupe-rotate-button.service",
++                           NULL);
++  if (proc == NULL)
++    {
++      gtk_widget_set_sensitive (GTK_WIDGET (self->rotate_button_row), TRUE);
++      refresh_rotate_button_state (self);
++      show_error_dialog (self,
++                         "Failed to update rotation button",
++                         error ? error->message : "Unable to run systemctl");
++      return;
++    }
++
++  g_subprocess_communicate_utf8_async (proc,
++                                       NULL,
++                                       cc_panel_get_cancellable (CC_PANEL (self)),
++                                       on_rotate_button_finished,
++                                       self);
++}
++
++static void
 +on_ab_switching_activated (CcZpupeSpecialPanel *self)
 +{
 +  refresh_slot_status (self);
@@ -446,11 +535,13 @@ index 0000000..54919e5
 +
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, navigation_view);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, ab_switching_row);
++  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, rotate_button_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, active_slot_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, switch_slot_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, switch_slot_button);
 +
 +  gtk_widget_class_bind_template_callback (widget_class, on_ab_switching_activated);
++  gtk_widget_class_bind_template_callback (widget_class, on_rotate_button_toggled);
 +  gtk_widget_class_bind_template_callback (widget_class, on_switch_slot_clicked);
 +}
 +
@@ -460,8 +551,9 @@ index 0000000..54919e5
 +  g_resources_register (cc_zpupe_special_get_resource ());
 +  gtk_widget_init_template (GTK_WIDGET (self));
 +  refresh_slot_status (self);
++  refresh_rotate_button_state (self);
 +}
-diff --git i/panels/zpupe-special/cc-zpupe-special-panel.h w/panels/zpupe-special/cc-zpupe-special-panel.h
+diff --git c/panels/zpupe-special/cc-zpupe-special-panel.h w/panels/zpupe-special/cc-zpupe-special-panel.h
 new file mode 100644
 index 0000000..a846cae
 --- /dev/null
@@ -480,12 +572,12 @@ index 0000000..a846cae
 +G_DECLARE_FINAL_TYPE (CcZpupeSpecialPanel, cc_zpupe_special_panel, CC, ZPUPE_SPECIAL_PANEL, CcPanel)
 +
 +G_END_DECLS
-diff --git i/panels/zpupe-special/cc-zpupe-special-panel.ui w/panels/zpupe-special/cc-zpupe-special-panel.ui
+diff --git c/panels/zpupe-special/cc-zpupe-special-panel.ui w/panels/zpupe-special/cc-zpupe-special-panel.ui
 new file mode 100644
-index 0000000..f6aff87
+index 0000000..f49c6b1
 --- /dev/null
 +++ w/panels/zpupe-special/cc-zpupe-special-panel.ui
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,99 @@
 +<?xml version="1.0" encoding="UTF-8"?>
 +<interface>
 +  <template class="CcZpupeSpecialPanel" parent="CcPanel">
@@ -516,6 +608,14 @@ index 0000000..f6aff87
 +                                <property name="icon-name">go-next-symbolic</property>
 +                              </object>
 +                            </child>
++                          </object>
++                        </child>
++                        <child>
++                          <object class="AdwSwitchRow" id="rotate_button_row">
++                            <property name="title">Rotation Suggestion Button</property>
++                            <property name="subtitle">Show a bottom-left rotate button for 2s when auto-rotate is locked</property>
++                            <property name="icon-name">object-rotate-right-symbolic</property>
++                            <signal name="notify::active" handler="on_rotate_button_toggled" object="CcZpupeSpecialPanel" swapped="yes"/>
 +                          </object>
 +                        </child>
 +                      </object>
@@ -577,7 +677,7 @@ index 0000000..f6aff87
 +    </property>
 +  </template>
 +</interface>
-diff --git i/panels/zpupe-special/gnome-zpupe-special-panel.desktop.in w/panels/zpupe-special/gnome-zpupe-special-panel.desktop.in
+diff --git c/panels/zpupe-special/gnome-zpupe-special-panel.desktop.in w/panels/zpupe-special/gnome-zpupe-special-panel.desktop.in
 new file mode 100644
 index 0000000..497f10b
 --- /dev/null
@@ -595,7 +695,7 @@ index 0000000..497f10b
 +Categories=GNOME;GTK;Settings;X-GNOME-Settings-Panel;X-GNOME-DevicesSettings;
 +OnlyShowIn=GNOME;Unity;
 +Keywords=slot;dualboot;ab;berlin;zpupe;special;reboot;
-diff --git i/panels/zpupe-special/meson.build w/panels/zpupe-special/meson.build
+diff --git c/panels/zpupe-special/meson.build w/panels/zpupe-special/meson.build
 new file mode 100644
 index 0000000..45ebe20
 --- /dev/null
@@ -636,7 +736,7 @@ index 0000000..45ebe20
 +  dependencies: common_deps,
 +  c_args: cflags
 +)
-diff --git i/panels/zpupe-special/zpupe-special.gresource.xml w/panels/zpupe-special/zpupe-special.gresource.xml
+diff --git c/panels/zpupe-special/zpupe-special.gresource.xml w/panels/zpupe-special/zpupe-special.gresource.xml
 new file mode 100644
 index 0000000..c2371cd
 --- /dev/null
@@ -648,9 +748,9 @@ index 0000000..c2371cd
 +    <file preprocess="xml-stripblanks">cc-zpupe-special-panel.ui</file>
 +  </gresource>
 +</gresources>
-diff --git i/shell/main-droidian.c w/shell/main-droidian.c
+diff --git c/shell/main-droidian.c w/shell/main-droidian.c
 index 326ee8e..26f5a00 100644
---- i/shell/main-droidian.c
+--- c/shell/main-droidian.c
 +++ w/shell/main-droidian.c
 @@ -83,6 +83,7 @@ extern GType cc_fingerprint_panel_get_type (void);
  extern GType cc_usb_panel_get_type (void);
