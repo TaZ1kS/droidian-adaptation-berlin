@@ -30,6 +30,10 @@ SCREENSAVER_BUS_NAME = "org.gnome.ScreenSaver"
 SCREENSAVER_OBJ_PATH = "/org/gnome/ScreenSaver"
 SCREENSAVER_IFACE = "org.gnome.ScreenSaver"
 
+FEEDBACK_BUS_NAME = "org.sigxcpu.Feedback"
+FEEDBACK_OBJ_PATH = "/org/sigxcpu/Feedback"
+FEEDBACK_IFACE = "org.sigxcpu.Feedback"
+
 TOUCHSCREEN_SCHEMA = "org.gnome.settings-daemon.peripherals.touchscreen"
 ORIENT_LOCK_KEY = "orientation-lock"
 
@@ -448,7 +452,26 @@ class ZpupeRotateButton:
             return
         self._show_button(target, cur_tf)
 
+    def _trigger_haptic(self) -> None:
+        try:
+            self.sess_bus.call(
+                FEEDBACK_BUS_NAME,
+                FEEDBACK_OBJ_PATH,
+                FEEDBACK_IFACE,
+                "TriggerFeedback",
+                GLib.Variant("(ssa{sv}i)", ("org.berlin.zpupe", "button-pressed", {}, -1)),
+                None,
+                Gio.DBusCallFlags.NONE,
+                1000,
+                None,
+                None,
+                None,
+            )
+        except GLib.Error as exc:
+            print(f"zpupe-rotate-button: TriggerFeedback failed: {exc}", flush=True)
+
     def _on_button_clicked(self, _btn: Gtk.Button) -> None:
+        self._trigger_haptic()
         target = self.pending_transform
         self._hide_button()
         if target is not None:

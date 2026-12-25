@@ -209,6 +209,7 @@
   - Порівнює `AccelerometerOrientation` із поточним `Transform:` вбудованого екрана через `wlr-randr` (`zwlr_output_manager_v1`, оскільки `phosh` ігнорує Mutter `ApplyMonitorsConfig` при `orientation-lock=true`) і по натисканню виконує `wlr-randr --output <name> --transform <normal|90|180|270>` (мапа: `left-up → 90`, `bottom-up → 180`, `right-up → 270`, `normal → normal`).
   - Кнопка завжди прикріплена до одного фізичного кута пристрою (нижній лівий при стандартному вертикальному положенні): `GtkLayerShell` anchor/margin динамічно перераховуються під поточний `transform` (`normal`: `BOTTOM+LEFT`, `90`: `TOP+LEFT`, `180`: `TOP+RIGHT`, `270`: `BOTTOM+RIGHT`).
   - Плавна поява та зникнення за `0.25 с` (60 fps `GLib.timeout_add` + `smoothstep` через `btn.set_opacity()`).
+  - Тактильний відгук при натисканні через `feedbackd` (`org.sigxcpu.Feedback.TriggerFeedback`, подія `button-pressed`).
 - `zpupe-rotate-button.service` (`/etc/systemd/user/zpupe-rotate-button.service`): увімкнений для `graphical-session.target`.
 - Залежності: `libgtk-layer-shell0`, `gir1.2-gtklayershell-0.1`, `python3-gi-cairo`, `wlr-randr`.
 - У `zpupe-gnome-control-center.patch` додано окремий підрозділ **`zPuPe special` → `Rotation Button`** (`AdwNavigationPage`, як `A/B Switching`) із описом і перемикачем **`Enable Rotation Button`** (`AdwSwitchRow`), який керує `systemctl --user enable/disable --now zpupe-rotate-button.service`. `gnome-control-center` перезібрано на телефоні з рідними прапорцями Droidian (`-Ddroidian=true -Dprivileged_group=sudo -Dlocation-services=enabled`).
