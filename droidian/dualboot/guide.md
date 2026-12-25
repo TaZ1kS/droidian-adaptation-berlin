@@ -328,6 +328,7 @@
   - A/B-тест SLIMbus `SLIM_7_TX`: без SCO — `32000` байт (`nonzero=0, peak=0, rms=0.0`); із відкритим `BTPROTO_SCO` — `48000` байт (`nonzero=6759, peak=15, rms=2.2`).
   - End-to-end через `parec -d bluez_source.<MAC>.headset_head_unit`: **`63840` байт (`3.99 с`, `31920` семплів, `nonzero=12260, peak=794, rms=27.7`)**, `tx_bytes=80928`, повернення на `a2dp_sink` чисте, `hci0` залишається повністю чутливим.
   - Холодний старт: `berlin-hfp-ag`, `berlin-audio-persist`, `bluebinder`, `bluetooth`, `ModemManager` (`connected / lte / attached`), `NetworkManager`, `phosh`, `lxc@android` — `active`; `ofono.service` — `masked`; `HandsfreeAudioAgent registered: codecs=[1]`; EFS `sdd/sdd14/sde12..14/sde2` (`ro=1 w=0 sec=0`), `sdf14` (`0/0`).
+  - **Фікс зникнення `headset-input` при видаленні сторонніх BLE-пристроїв:** PulseAudio 14.2 скидав `headset_head_unit` у `available: no` (`headset-input: not available`), коли BlueZ видаляв сторонній `Device1` (`InterfacesRemoved`), через що гарнітура зникала з **Налаштування → Звук → Введення**. Додано підписку на `org.freedesktop.DBus.ObjectManager.InterfacesRemoved` (debounced `300 мс` `CardRemoved` + `100 мс` `CardAdded` для карток без активного SCO-мосту) та авто-refresh при повторній реєстрації агента PulseAudio. Перевірено: після `bluetoothctl remove` стороннього BLE-пристрою `headset_head_unit` лишається `available: yes`, `headset-input` лишається доступним, запис `MIC_VERIFY bytes=47856 nonzero=17124 peak=514 rms=42.2`.
 
 ---
 

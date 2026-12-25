@@ -617,11 +617,18 @@ class HFPAGDaemon:
         self.agent = None  # (sender, path, codecs)
         self.sco_listen_sock = None
         self.sco_listen_watch = None
+        self._refresh_timer_id = None
 
         self.bus.add_signal_receiver(
             self._on_name_owner_changed,
             dbus_interface="org.freedesktop.DBus",
             signal_name="NameOwnerChanged",
+        )
+        self.bus.add_signal_receiver(
+            self._on_bluez_interfaces_removed,
+            dbus_interface="org.freedesktop.DBus.ObjectManager",
+            signal_name="InterfacesRemoved",
+            bus_name=BLUEZ_SERVICE,
         )
 
     def start(self):
@@ -715,6 +722,41 @@ class HFPAGDaemon:
             self.agent = None
         else:
             self.agent = (sender, path, codecs)
+            if self.exported_cards():
+                self._schedule_card_refresh(delay_ms=200)
+
+    def _on_bluez_interfaces_removed(self, object_path, interfaces):
+        obj = str(object_path)
+        ifaces = [str(i) for i in interfaces]
+        if "org.bluez.Device1" not in ifaces:
+            return
+        if obj in self.cards_by_device:
+            return
+        if any(not c.bridge for c in self.exported_cards()):
+            self._schedule_card_refresh(delay_ms=300)
+
+    def _schedule_card_refresh(self, delay_ms=300):
+        if self._refresh_timer_id is not None:
+            GLib.source_remove(self._refresh_timer_id)
+        self._refresh_timer_id = GLib.timeout_add(delay_ms, self._do_card_refresh)
+
+    def _do_card_refresh(self):
+        self._refresh_timer_id = None
+        if not self.agent:
+            return False
+        for card in self.exported_cards():
+            if card.bridge is not None or card.connecting:
+                continue
+            log(f"refreshing HFP card availability after BlueZ InterfacesRemoved ({mask_mac(card.remote_addr)})")
+            self.manager.CardRemoved(dbus.ObjectPath(card.card_path))
+
+            def _readd(c=card):
+                if not c.closed and c.exported and self.cards_by_path.get(c.card_path) is c:
+                    self.manager.CardAdded(dbus.ObjectPath(c.card_path), c.props_dict())
+                return False
+
+            GLib.timeout_add(100, _readd)
+        return False
 
     def add_connection(self, device_path, local_addr, remote_addr, rfcomm_fd):
         card_path = card_path_for_addr(remote_addr)
