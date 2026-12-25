@@ -1,0 +1,18 @@
+[Unit]
+Description=Berlin QMI SSC ambient light SensorProxy (net.hadess.SensorProxy)
+After=dbus.service berlin-sscrpcd.service
+Requires=dbus.service
+Wants=berlin-sscrpcd.service
+Before=phosh.service
+
+[Service]
+Type=dbus
+BusName=net.hadess.SensorProxy
+ExecStart=/usr/bin/python3 -u /usr/local/libexec/berlin-sensors-proxy.py
+Restart=always
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=graphical.target

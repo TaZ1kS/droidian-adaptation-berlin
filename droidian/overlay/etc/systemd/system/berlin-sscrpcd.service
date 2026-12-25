@@ -1,0 +1,16 @@
+[Unit]
+Description=Berlin ADSP Sensors PD FastRPC daemon (sscrpcd)
+After=berlin-persist-shadow.service lxc@android.service
+Requires=lxc@android.service
+Wants=berlin-persist-shadow.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/berlin-sscrpcd.sh
+Restart=always
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

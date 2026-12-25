@@ -175,6 +175,13 @@
   - У **Displays**: вибір частоти `48/60/90/120/144 Hz` через `pkexec /usr/local/bin/rate-set <hz> --apply` із діалогом підтвердження.
   - Новий розділ **`zPuPe special` → `A/B Switching`** (між `Bluetooth` та `Appearance`): показує активний слот (`A`/`B` + `boot_lun_enabled`) та перемикає слот із підтвердженням (без авто-ребута, з ручним перезавантаженням).
 
+### Автояскравість (`als-fix/`)
+На `berlin` датчик освітленості `stk3a5x` працює через Qualcomm ADSP SSC (`QMI_SNS_CLIENT_SVC`, `svc=400`), а стоковий Android HAL `android.hardware.sensors-service.multihal` є AIDL (несумісний із HIDL-only `sensorfwd`).
+- `berlin-persist-shadow.py`: додатково копіює `sensors/` (калібрування `stk3a5x_0*` та `sensors_list.txt`) із read-only `sde2` (`persist`) у RAM `tmpfs` (`size=32M`, `/mnt/vendor/persist/sensors/`), зберігаючи суворі інваріанти `ro=1 w=0 sec=0` на `sdd14`, `sde12..14`, `sde2` і нульову дельту записів по `sda..sdf` під час роботи скрипта.
+- `berlin-sscrpcd.sh` + `berlin-sscrpcd.service`: прокидає `/dev/adsprpc-smd` і `/dev/adsprpc-smd-secure` у LXC Android і запускає `/vendor/bin/sscrpcd sensorspd`, після чого ADSP завантажує конфіги `stk3a5x_0_always.json`.
+- `berlin-sensors-proxy.py` + `berlin-sensors-proxy.service`: напряму читає калібровані значення `ambient_light` (lux) із QMI `svc=400` (`AF_QIPCRTR`, `msg_id=512/514` із `fixed32 msg_id`, індикація `0x0021`, `client_proc_type=APSS`) і публікує стандартний D-Bus інтерфейс `net.hadess.SensorProxy` для `gsd-power`. Датчик вмикається лише за наявності активного `ClaimLight()`.
+- Конфліктуючі `iio-sensor-proxy.service` та `sensorfwd.service` вимкнено й замасковано.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
