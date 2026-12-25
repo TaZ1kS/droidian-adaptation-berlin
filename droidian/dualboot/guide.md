@@ -194,6 +194,13 @@
   - Sources: лише `sink.primary_output.monitor` і `source.primary_input` (порти: `input-parking`, `input-builtin_mic`; активний `input-builtin_mic`).
   - Усі профілі `droid_card.primary` (`default`, `voicecall`, `voicecall-record`, `communication`, `ringtone`, `off`) збережено; `callaudiod` відповідає на `SpeakerState`.
 
+### Автоповорот екрана (`als-fix/berlin-sensors-proxy.py`)
+У той самий демон `berlin-sensors-proxy.py` додано підтримку акселерометра (`accel`, QMI `svc=400`, `SNS_MSG_STD_SENSOR_CONFIG=513`, `5 Гц`) із незалежним сокетом:
+- Узагальнено пошук SUID (`_resolve_suid`) для `ambient_light` і `accel`, та парсер векторів `_extract_sensor_vectors` (ігнорує одночислові ODR-події на кшталт `[26.0]`).
+- Потік `accel` запускається лише за наявності активних клієнтів `ClaimAccelerometer()` (із очищенням через `NameOwnerChanged` і `ReleaseAccelerometer()`).
+- Розрахунок `AccelerometerOrientation` (`normal`, `left-up`, `right-up`, `bottom-up`): flat deadzone `horiz < 4.5` (та фільтр `|g| >= 8.5` при початковому читанні, щоб уникнути хибного `right-up` на першому нестабілізованому семплі `z=7.437`), гістерезис `1.35×` та дебаунс `0.25 с`.
+- Перевірено на телефоні: `HasAmbientLight=true`, `HasAccelerometer=true`, `AccelerometerOrientation="normal"`, `LightLevel=156.82`, EFS `ro=1 w=0 sec=0`.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту

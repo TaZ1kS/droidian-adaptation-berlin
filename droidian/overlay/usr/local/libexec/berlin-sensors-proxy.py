@@ -3,8 +3,10 @@
 
 Used on Motorola Edge 20 (berlin, SM7325) where Motorola's stock sensors HAL is AIDL
 (incompatible with HIDL-only sensorfwd), while ADSP SSC exposes calibrated stk3a5x
-ambient_light (lux) directly over AF_QIPCRTR / QMI svc=400 once sscrpcd is running.
+ambient_light (lux) and accel (x, y, z) directly over AF_QIPCRTR / QMI svc=400 once
+sscrpcd is running.
 """
+import math
 import signal
 import socket
 import struct
@@ -26,9 +28,14 @@ SNS_SUID_LOW = 0xABABABABABABABAB
 SNS_SUID_HIGH = 0xABABABABABABABAB
 SNS_MSG_SUID_REQ = 512
 SNS_MSG_SUID_EVENT = 768
+SNS_MSG_STD_SENSOR_CONFIG = 513
 SNS_MSG_ON_CHANGE_CONFIG = 514
 SNS_MSG_STD_SENSOR_EVENT = 1025
 SNS_PROC_APSS = 1
+
+ACCEL_SAMPLE_RATE_HZ = 5.0
+ACCEL_EVAL_INTERVAL_S = 0.10
+ACCEL_DEBOUNCE_S = 0.25
 
 DBUS_NAME = "net.hadess.SensorProxy"
 DBUS_PATH = "/net/hadess/SensorProxy"
@@ -94,6 +101,10 @@ def _pb_fixed64(field: int, val: int) -> bytes:
 
 def _pb_fixed32(field: int, val: int) -> bytes:
     return _vi((field << 3) | 5) + struct.pack("<I", val & 0xFFFFFFFF)
+
+
+def _pb_float(field: int, val: float) -> bytes:
+    return _vi((field << 3) | 5) + struct.pack("<f", val)
 
 
 def _parse_pb(buf: bytes) -> list[tuple[int, int, object]]:
@@ -182,7 +193,7 @@ def _encode_suid(lo: int, hi: int) -> bytes:
     return _pb_fixed64(1, lo) + _pb_fixed64(2, hi)
 
 
-def _extract_als_samples(qmi_data: bytes) -> list[float]:
+def _extract_sensor_vectors(qmi_data: bytes) -> list[list[float]]:
     if len(qmi_data) < 7:
         return []
     _ctrl, _tx, mid, _mlen = struct.unpack_from("<BHHH", qmi_data, 0)
@@ -192,7 +203,7 @@ def _extract_als_samples(qmi_data: bytes) -> list[float]:
     if 2 not in tlvs:
         return []
     raw = _unpack_ind_payload(tlvs[2])
-    samples: list[float] = []
+    vectors: list[list[float]] = []
     for fn, wt, ev in _parse_pb(raw):
         if fn != 2 or wt != 2:
             continue
@@ -205,15 +216,35 @@ def _extract_als_samples(qmi_data: bytes) -> list[float]:
                 ep = ee
         if eid != SNS_MSG_STD_SENSOR_EVENT or not ep:
             continue
+        vals: list[float] = []
         for pfn, pwt, pv in _parse_pb(ep):
             if pfn != 1:
                 continue
             if pwt == 5:
-                samples.append(struct.unpack("<f", pv)[0])
-            elif pwt == 2 and len(pv) >= 4:
-                samples.append(struct.unpack_from("<f", pv, 0)[0])
-            break
-    return samples
+                vals.append(struct.unpack("<f", pv)[0])
+            elif pwt == 2:
+                for off in range(0, len(pv) - 3, 4):
+                    vals.append(struct.unpack_from("<f", pv, off)[0])
+        if vals:
+            vectors.append(vals)
+    return vectors
+
+
+def _extract_als_samples(qmi_data: bytes) -> list[float]:
+    return [vec[0] for vec in _extract_sensor_vectors(qmi_data) if vec]
+
+
+def _calc_orientation(x: float, y: float, z: float, current: str) -> str:
+    horiz = math.hypot(x, y)
+    if horiz < 4.5 or (horiz < 5.5 and abs(z) > 7.5):
+        return current if current != "undefined" else "normal"
+    if abs(y) > abs(x) * 1.35:
+        return "normal" if y > 0 else "bottom-up"
+    if abs(x) > abs(y) * 1.35:
+        return "right-up" if x > 0 else "left-up"
+    if current != "undefined":
+        return current
+    return "normal"
 
 
 class BerlinSensorsProxy:
@@ -235,6 +266,18 @@ class BerlinSensorsProxy:
         self.light_claimers: set[str] = set()
         self.stream_sock: socket.socket | None = None
         self.stream_watch_id = 0
+
+        self.accel_suid: tuple[int, int] | None = None
+        self.has_accel = False
+        self.orientation = "undefined"
+        self.accel_claimers: set[str] = set()
+        self.accel_sock: socket.socket | None = None
+        self.accel_watch_id = 0
+        self.accel_priming_done = False
+        self.last_accel_eval_ts = 0.0
+        self.pending_orient: str | None = None
+        self.pending_orient_since = 0.0
+
         self.tx_id = 1
         self.retry_timer_id = 0
         self.name_watch_id = 0
@@ -255,14 +298,11 @@ class BerlinSensorsProxy:
         except GLib.Error as exc:
             print(f"PropertiesChanged error: {exc}", flush=True)
 
-    def _resolve_als(self) -> bool:
-        addr = _find_qmi_svc(SNS_CLIENT_SVC)
-        if not addr:
-            return False
+    def _resolve_suid(self, addr: tuple[int, int], sensor_name: str) -> tuple[int, int] | None:
         s = socket.socket(AF_QIPCRTR, socket.SOCK_DGRAM)
         try:
             s.settimeout(2.5)
-            suid_req = _pb_bytes(1, b"ambient_light") + _pb_varint(2, 0) + _pb_varint(3, 1)
+            suid_req = _pb_bytes(1, sensor_name.encode()) + _pb_varint(2, 0) + _pb_varint(3, 1)
             susp = _pb_varint(1, SNS_PROC_APSS) + _pb_varint(2, 0)
             req = (
                 _pb_bytes(1, _encode_suid(SNS_SUID_LOW, SNS_SUID_HIGH))
@@ -304,18 +344,16 @@ class BerlinSensorsProxy:
                             sm = {a: c for a, _b, c in _parse_pb(pv)}
                             lo, hi = sm.get(1, 0), sm.get(2, 0)
                             if lo or hi:
-                                self.svc_addr = addr
-                                self.als_suid = (lo, hi)
                                 print(
-                                    f"berlin-sensors-proxy: resolved ambient_light SUID=({lo:#x},{hi:#x}) at {addr}",
+                                    f"berlin-sensors-proxy: resolved {sensor_name} SUID=({lo:#x},{hi:#x}) at {addr}",
                                     flush=True,
                                 )
-                                return True
+                                return (lo, hi)
         except OSError:
-            return False
+            return None
         finally:
             s.close()
-        return False
+        return None
 
     def _prime_initial_lux(self) -> None:
         if self.priming_done or not self.svc_addr or not self.als_suid:
@@ -431,15 +469,181 @@ class BerlinSensorsProxy:
             self.stream_sock = None
             print("berlin-sensors-proxy: ALS stream stopped", flush=True)
 
+    def _prime_initial_accel(self) -> None:
+        if self.accel_priming_done or not self.svc_addr or not self.accel_suid:
+            return
+        self.accel_priming_done = True
+        s = socket.socket(AF_QIPCRTR, socket.SOCK_DGRAM)
+        got = False
+        try:
+            s.settimeout(2.0)
+            susp = _pb_varint(1, SNS_PROC_APSS) + _pb_varint(2, 0)
+            cfg = _pb_float(1, ACCEL_SAMPLE_RATE_HZ)
+            req = (
+                _pb_bytes(1, _encode_suid(*self.accel_suid))
+                + _pb_fixed32(2, SNS_MSG_STD_SENSOR_CONFIG)
+                + _pb_bytes(3, susp)
+                + _pb_bytes(4, _pb_bytes(2, cfg))
+            )
+            self.tx_id += 1
+            _qmi_send_client_req(s, self.svc_addr, self.tx_id, req)
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                try:
+                    data, _ = s.recvfrom(65536)
+                except socket.timeout:
+                    break
+                for vec in _extract_sensor_vectors(data):
+                    if len(vec) >= 3 and math.sqrt(vec[0] ** 2 + vec[1] ** 2 + vec[2] ** 2) >= 8.5:
+                        self._handle_accel(vec[0], vec[1], vec[2], force=True)
+                        got = True
+                        break
+                if got:
+                    break
+        except OSError:
+            pass
+        finally:
+            s.close()
+        if not got and self.orientation == "undefined":
+            self.orientation = "normal"
+            self._emit_props({"AccelerometerOrientation": GLib.Variant("s", self.orientation)})
+
+    def _handle_accel(self, x: float, y: float, z: float, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and (now - self.last_accel_eval_ts) < ACCEL_EVAL_INTERVAL_S:
+            return
+        self.last_accel_eval_ts = now
+        cand = _calc_orientation(x, y, z, self.orientation)
+        if force or self.orientation == "undefined":
+            self.orientation = cand
+            self.pending_orient = None
+            self.pending_orient_since = 0.0
+            print(f"berlin-sensors-proxy: orientation={self.orientation}", flush=True)
+            self._emit_props({"AccelerometerOrientation": GLib.Variant("s", self.orientation)})
+            return
+        if cand == self.orientation:
+            self.pending_orient = None
+            self.pending_orient_since = 0.0
+            return
+        if cand != self.pending_orient:
+            self.pending_orient = cand
+            self.pending_orient_since = now
+            return
+        if (now - self.pending_orient_since) >= ACCEL_DEBOUNCE_S:
+            prev = self.orientation
+            self.orientation = cand
+            self.pending_orient = None
+            self.pending_orient_since = 0.0
+            print(f"berlin-sensors-proxy: orientation {prev} -> {self.orientation}", flush=True)
+            self._emit_props({"AccelerometerOrientation": GLib.Variant("s", self.orientation)})
+
+    def _on_accel_readable(self, _fd: int, _cond: int) -> bool:
+        if not self.accel_sock:
+            return False
+        try:
+            data, _ = self.accel_sock.recvfrom(65536)
+        except BlockingIOError:
+            return True
+        except OSError as exc:
+            print(f"berlin-sensors-proxy: accel stream error: {exc}; restarting", flush=True)
+            self._stop_accel_stream()
+            self.accel_suid = None
+            self.has_accel = False
+            self._emit_props({"HasAccelerometer": GLib.Variant("b", False)})
+            self._schedule_retry()
+            return False
+        vectors = [v for v in _extract_sensor_vectors(data) if len(v) >= 3]
+        if vectors:
+            v = vectors[-1]
+            self._handle_accel(v[0], v[1], v[2])
+        return True
+
+    def _start_accel_stream(self) -> None:
+        if self.accel_sock is not None:
+            return
+        if not self.svc_addr or not self.accel_suid:
+            self._schedule_retry()
+            return
+        try:
+            s = socket.socket(AF_QIPCRTR, socket.SOCK_DGRAM)
+            s.setblocking(False)
+            susp = _pb_varint(1, SNS_PROC_APSS) + _pb_varint(2, 0)
+            cfg = _pb_float(1, ACCEL_SAMPLE_RATE_HZ)
+            req = (
+                _pb_bytes(1, _encode_suid(*self.accel_suid))
+                + _pb_fixed32(2, SNS_MSG_STD_SENSOR_CONFIG)
+                + _pb_bytes(3, susp)
+                + _pb_bytes(4, _pb_bytes(2, cfg))
+            )
+            self.tx_id += 1
+            _qmi_send_client_req(s, self.svc_addr, self.tx_id, req)
+            self.accel_sock = s
+            self.pending_orient = None
+            self.pending_orient_since = 0.0
+            self.last_accel_eval_ts = 0.0
+            self.accel_watch_id = GLib.io_add_watch(
+                s.fileno(), GLib.IO_IN, self._on_accel_readable
+            )
+            print(
+                f"berlin-sensors-proxy: accel stream started (claimers={len(self.accel_claimers)})",
+                flush=True,
+            )
+        except OSError as exc:
+            print(f"berlin-sensors-proxy: failed to start accel stream: {exc}", flush=True)
+            self._stop_accel_stream()
+            self._schedule_retry()
+
+    def _stop_accel_stream(self) -> None:
+        if self.accel_watch_id:
+            GLib.source_remove(self.accel_watch_id)
+            self.accel_watch_id = 0
+        if self.accel_sock is not None:
+            try:
+                self.accel_sock.close()
+            except OSError:
+                pass
+            self.accel_sock = None
+            print("berlin-sensors-proxy: accel stream stopped", flush=True)
+
     def _retry_tick(self) -> bool:
         self.retry_timer_id = 0
-        if self._resolve_als():
-            self.has_als = True
-            self._emit_props({"HasAmbientLight": GLib.Variant("b", True)})
+        if not self.svc_addr:
+            addr = _find_qmi_svc(SNS_CLIENT_SVC)
+            if addr:
+                self.svc_addr = addr
+        if not self.svc_addr:
+            self.retry_timer_id = GLib.timeout_add_seconds(2, self._retry_tick)
+            return False
+
+        changed: dict[str, GLib.Variant] = {}
+        if not self.als_suid:
+            als = self._resolve_suid(self.svc_addr, "ambient_light")
+            if als:
+                self.als_suid = als
+                self.has_als = True
+                changed["HasAmbientLight"] = GLib.Variant("b", True)
+        if not self.accel_suid:
+            accel = self._resolve_suid(self.svc_addr, "accel")
+            if accel:
+                self.accel_suid = accel
+                self.has_accel = True
+                changed["HasAccelerometer"] = GLib.Variant("b", True)
+
+        if changed:
+            self._emit_props(changed)
+
+        if self.als_suid:
             if self.light_claimers:
                 self._start_stream()
             else:
                 self._prime_initial_lux()
+        if self.accel_suid:
+            if self.accel_claimers:
+                self._start_accel_stream()
+            else:
+                self._prime_initial_accel()
+
+        if self.als_suid and self.accel_suid:
             return False
         self.retry_timer_id = GLib.timeout_add_seconds(2, self._retry_tick)
         return False
@@ -461,11 +665,19 @@ class BerlinSensorsProxy:
         if not new_owner and name in self.light_claimers:
             self.light_claimers.discard(name)
             print(
-                f"berlin-sensors-proxy: claimer exited, remaining={len(self.light_claimers)}",
+                f"berlin-sensors-proxy: light claimer exited, remaining={len(self.light_claimers)}",
                 flush=True,
             )
             if not self.light_claimers:
                 self._stop_stream()
+        if not new_owner and name in self.accel_claimers:
+            self.accel_claimers.discard(name)
+            print(
+                f"berlin-sensors-proxy: accel claimer exited, remaining={len(self.accel_claimers)}",
+                flush=True,
+            )
+            if not self.accel_claimers:
+                self._stop_accel_stream()
 
     def _on_method_call(
         self,
@@ -494,9 +706,24 @@ class BerlinSensorsProxy:
             if not self.light_claimers:
                 self._stop_stream()
             invocation.return_value(None)
+        elif method == "ClaimAccelerometer":
+            self.accel_claimers.add(sender)
+            print(
+                f"berlin-sensors-proxy: ClaimAccelerometer by {sender} (count={len(self.accel_claimers)})",
+                flush=True,
+            )
+            self._start_accel_stream()
+            invocation.return_value(None)
+        elif method == "ReleaseAccelerometer":
+            self.accel_claimers.discard(sender)
+            print(
+                f"berlin-sensors-proxy: ReleaseAccelerometer by {sender} (count={len(self.accel_claimers)})",
+                flush=True,
+            )
+            if not self.accel_claimers:
+                self._stop_accel_stream()
+            invocation.return_value(None)
         elif method in (
-            "ClaimAccelerometer",
-            "ReleaseAccelerometer",
             "ClaimProximity",
             "ReleaseProximity",
             "ClaimCompass",
@@ -523,10 +750,12 @@ class BerlinSensorsProxy:
             return GLib.Variant("s", "lux")
         if prop == "LightLevel":
             return GLib.Variant("d", self.light_level if self.light_level >= 0.0 else 0.0)
-        if prop in ("HasAccelerometer", "HasProximity", "ProximityNear", "HasCompass"):
-            return GLib.Variant("b", False)
+        if prop == "HasAccelerometer":
+            return GLib.Variant("b", self.has_accel)
         if prop == "AccelerometerOrientation":
-            return GLib.Variant("s", "undefined")
+            return GLib.Variant("s", self.orientation)
+        if prop in ("HasProximity", "ProximityNear", "HasCompass"):
+            return GLib.Variant("b", False)
         if prop == "CompassHeading":
             return GLib.Variant("d", 0.0)
         return None
@@ -557,6 +786,7 @@ class BerlinSensorsProxy:
     def _on_name_lost(self, _conn: Gio.DBusConnection | None, name: str) -> None:
         print(f"berlin-sensors-proxy: lost {name}", flush=True)
         self._stop_stream()
+        self._stop_accel_stream()
         self.loop.quit()
 
     def run(self) -> int:
@@ -574,6 +804,7 @@ class BerlinSensorsProxy:
             self.loop.run()
         finally:
             self._stop_stream()
+            self._stop_accel_stream()
             if self.retry_timer_id:
                 GLib.source_remove(self.retry_timer_id)
             if self.name_watch_id and self.conn:
