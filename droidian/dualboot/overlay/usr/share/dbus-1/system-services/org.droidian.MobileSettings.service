@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.droidian.MobileSettings
+Exec=/usr/bin/python3 /usr/local/libexec/berlin-dt2w.py
+User=root
+SystemdService=berlin-dt2w.service

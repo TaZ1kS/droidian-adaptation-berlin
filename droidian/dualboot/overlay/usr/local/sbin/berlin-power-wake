@@ -1,0 +1,86 @@
+#!/usr/bin/python3
+import glob, os, re, selectors, struct, subprocess, time
+
+KEY_POWER = 116
+KEY_DT2W = 709  # 0x2c5 emitted by Motorola touchscreen_mmi "double-tap" input device
+
+event = struct.Struct('@llHHi')
+sel = selectors.DefaultSelector()
+for path in glob.glob('/dev/input/event*'):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        sel.register(fd, selectors.EVENT_READ, path)
+    except OSError as e:
+        print(path, e, flush=True)
+
+address = 'unix:path=/run/user/32011/bus'
+
+
+def set_mode(mode):
+    result = subprocess.run(
+        ['/usr/bin/busctl', '--address=' + address, 'set-property',
+         'org.gnome.Mutter.DisplayConfig', '/org/gnome/Mutter/DisplayConfig',
+         'org.gnome.Mutter.DisplayConfig', 'PowerSaveMode', 'i', str(mode)],
+        capture_output=True, text=True, timeout=3)
+    print('PowerSaveMode', mode, result.returncode, result.stderr, flush=True)
+    return result.returncode == 0
+
+
+def display_is_off():
+    try:
+        with open('/sys/class/backlight/panel0-backlight/bl_power', 'r') as f:
+            return f.read().strip() != '0'
+    except OSError:
+        pass
+    try:
+        with open('/sys/class/backlight/panel0-backlight/actual_brightness', 'r') as f:
+            return f.read().strip() == '0'
+    except OSError:
+        pass
+    try:
+        with open('/tmp/berlin-phoc.log', 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 131072))
+            matches = re.findall(rb'set_power_mode:.*?enable ([01])', f.read())
+            return bool(matches and matches[-1] == b'0')
+    except OSError:
+        return False
+
+
+last = 0.0
+while True:
+    for key, _ in sel.select(timeout=1):
+        try:
+            data = os.read(key.fd, event.size * 64)
+        except OSError:
+            sel.unregister(key.fd)
+            os.close(key.fd)
+            continue
+        for offset in range(0, len(data) - event.size + 1, event.size):
+            _, _, typ, code, value = event.unpack_from(data, offset)
+            if typ != 1 or value != 1:
+                continue
+            if code == KEY_POWER:
+                label = 'KEY_POWER'
+            elif code == KEY_DT2W:
+                label = 'DT2W'
+            else:
+                continue
+            now = time.monotonic()
+            if now - last < 0.5:
+                continue
+            last = now
+            is_off = display_is_off()
+            print(label, key.data, 'display_off', is_off, flush=True)
+            if not is_off:
+                continue
+            try:
+                if set_mode(0):
+                    time.sleep(0.5)
+                    if display_is_off():
+                        # Refresh the property if its cached value was already zero.
+                        if set_mode(1):
+                            time.sleep(0.15)
+                            set_mode(0)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                print('Wake failed', e, flush=True)

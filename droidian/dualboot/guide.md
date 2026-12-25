@@ -243,6 +243,21 @@
 - **Перевірено на телефоні (холодний старт Slot B):** `goodix_fod_mmi` завантажено (refcount `3`), `berlin-fingerprint.service`, `droidian-fpd.service`, `fpd-unlockd.service` — `active`, `setActiveGroup` і `enumerate_cb` пройшли, `org.droidian.fingerprint` зареєстровано на system D-Bus, EFS `sdd/sdd14/sde12..14/sde2` — `ro=1 w=0 sec=0`, `sdf14` — `w=0 sec=0`.
 - **Підтверджено користувачем:** жива реєстрація відбитка в Налаштуваннях та розблокування працюють; зашифровані шаблони (`finger_0_0.so`, `finger_0_0_bak.so`, `auth_token_0.so`, власник `system:system`) і `/var/lib/droidian-fpd/100000/fingerprints.db` автоматично збережені в `/var/lib/berlin-fingerprint/vendor_de/100000/fpdata/`.
 
+### 5.X Пробудження подвійним дотиком (DT2W — `touchscreen_mmi` + `stmicro_mmi`)
+- **Overlay:** `droidian/dualboot/overlay/{usr/local/libexec/berlin-dt2w.py,etc/systemd/system/berlin-dt2w.service,usr/share/dbus-1/system-services/org.droidian.MobileSettings.service,usr/share/glib-2.0/schemas/99-berlin-dt2w.gschema.override,usr/local/sbin/berlin-power-wake}`.
+- **Важлива особливість драйвера:**
+  - `/sys/class/touchscreen/primary/double_tap_enabled` керує бітом `0x02` (**одиночний** тап `0x19`) — його **не** використовуємо.
+  - `gesture_store` у `touchscreen_mmi` парсить десятковий **`%d`** (`idx = (val >> 4) - 1`, `enable = val & 1`, таблиця `[0x01, 0x02, 0x04]`). Справжній double-tap (`0x04`, `GEST_ID_DOUBLE_TAP = 0x05`) вмикається записом **`49`** (`0x31`) і вимикається **`48`** (`0x30`) у `/sys/class/touchscreen/primary/gesture` (читання повертає `supported_gesture_type`, тобто `00`, а не поточну маску).
+  - При увімкненому біті `0x04` `ts_mmi_queued_stop` переходить у `Gesture mode` замість `Deepsleep mode`, і `stmicro_mmi` вмикає `enable double gesture mode` (`enter in gesture mode !`).
+  - Під час подвійного дотику `fts_gesture_event_handler` (`double tap !`) передає **`KEY_WAKEUP` (`143`)**, який `phoc` нативно обробляє (`Keycode 143 pressed. is_wakeup=1`) і вмикає дисплей за ~17 мс.
+- **Сервіс та інтеграція з Налаштуваннями GNOME:**
+  - `/usr/local/libexec/berlin-dt2w.py` + `berlin-dt2w.service` (`enabled`, `After=dbus.service`, `Before=phosh.service`): при старті застосовує збережений стан із `/var/lib/berlin-dt2w/enabled` (за замовчуванням увімкнено) і реалізує system D-Bus бекенд `org.droidian.MobileSettings` (`/org/adishatz/MobileSettings`, метод `Set(s, v)`).
+  - `/usr/share/dbus-1/system-services/org.droidian.MobileSettings.service`: D-Bus-активація `berlin-dt2w.service` замість штатного `/usr/sbin/mobile-settings` (який не знає про Motorola `touchscreen_mmi`).
+  - `/usr/share/glib-2.0/schemas/99-berlin-dt2w.gschema.override`: вмикає `touchpanel-double-tap-available=true` і `touchpanel-double-tap=true` (після `glib-compile-schemas`), відкриваючи нативний перемикач **Налаштування → Дисплеї → Double tap wake up**.
+  - `/usr/local/sbin/berlin-power-wake`: додатково слухає `KEY_DT2W = 709` (`0x2c5`, fallback для подвійного тапу через `input3` `"double-tap"`) і визначає вимкнений екран насамперед через `/sys/class/backlight/panel0-backlight/bl_power` (із fallback на лог `phoc`).
+- **Перевірено на телефоні:** `berlin-dt2w.service` і `berlin-power-wake.service` — `active`; `mobile-settings.service` автоматично синхронізує `touchpanel-double-tap=True` через D-Bus; D-Bus `Set false → 48` переводить панель у `Deepsleep mode`, `Set true → 49` — у `Gesture mode` (`enable double gesture mode`); `dmesg` фіксує `[ FTS ] fts_gesture_event_handler: double tap !`, `phoc` — `Keycode 143 pressed. is_wakeup=1` → `set_power_mode: enable 1`; EFS `sdd/sdd14/sde12..14/sde2` — `ro=1 w=0 sec=0`, `sdf14` — `w=0 sec=0`.
+- **Підтверджено користувачем:** пробудження подвійним дотиком і перемикач **Double tap wake up** у Налаштуваннях працюють стабільно.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
