@@ -222,6 +222,23 @@
 - Експортуються властивості `HasProximity` (`true`) та `ProximityNear` (`false`/`true`), які напряму використовує `phosh` (`PhoshProximity`) під час дзвінків.
 - Перевірено на телефоні: `berlin-sensors-proxy` `active`, `HasProximity=true`, `ProximityNear=false`, `ClaimProximity()`/`ReleaseProximity()` і автоочищення при виході клієнта працюють без помилок, EFS `ro=1 w=0 sec=0`.
 
+### 5.14. Сканер відбитків (`goodix_fod_mmi` + QSEECom + Gatekeeper + `droidian-fpd`)
+- **Драйвер ядра:** `goodix_fod_mmi.ko` (зібраний під `5.4.302-moto+`, без залежності від `mmi_relay`), встановлюється в `/usr/local/lib/modules/goodix_fod_mmi.ko`. Після `insmod` реєструється `/sys/class/goodix_fp/goodix_fp` (динамічний `major:minor`).
+- **QSEECom та крипто-служби (`qseecomd`):**
+  - `qseecomd` скидає привілеї з `root` на `1000:1000` (`system`), тому вузли `/dev/{qseecom,smcinvoke,ufs-bsg,0:0:0:49476,goodix_fp,uinput}` (створюються динамічно в mount ns `lxc@android` за `/sys/class/.../dev`) та каталоги `/data/vendor/*` отримують `chown 1000:1000` і `chmod 0660`.
+  - `LD_PRELOAD=/data/vendor/qsee-stubs/libssd.so:/data/vendor/qsee-stubs/libberlin_rpmb_bootdev.so` (вихідний код шимів у `usr/local/src/berlin-qsee-stubs/`):
+    - `libssd.so` — заглушка `ssd_init_service/start/close`, щоб не чіпати сирий розділ `ssd` (`sde1`).
+    - `libberlin_rpmb_bootdev.so` — перехоплює `readlink("/dev/block/bootdevice")` → `/dev/block/platform/soc/1d84000.ufshc`, не ламаючи наявну теку `/dev/block/bootdevice/by-name` (`modemst1/fsg/fsc`). Завдяки цьому працює **справжній `librpmb.so`** (`Listener ID = 8192`, `ret = 0`).
+  - Усі QSEECom listener-и стартують успішно (`vendor.sys.listeners.registered = true`).
+  - `keymaster64` TA (`TA API 4.1`, `TA 4.558`) та `goodixfp` TA (`app_id = 5`, `goodix_3658DN3`, `ta_ver=sw04`) завантажуються чисто, `get_key_from_keymaster` повертає `rsp.status:0x0`.
+- **HAL та VINTF:**
+  - Маніфести `version="5.0"` у `/var/lib/lxc/android/berlin-vintf/manifest/`: `android.hardware.biometrics.fingerprint@2.1-service.berlin.xml` та `android.hardware.gatekeeper@1.0-service-qti.xml` (потрібен холодний старт, щоб `hwservicemanager` їх прочитав).
+  - Супервізор `/usr/local/libexec/berlin-fingerprint-supervisor.py` та юніт `berlin-fingerprint.service` (`Type=notify`, `start_new_session=True` + `os.killpg`, EFS `ro=1` guard, `PATH=/vendor/bin:/system/bin` всередині `nsenter`, збереження калібрування/стану з `tmpfs` `/android/data/{vendor/tzstorage,vendor/gf_data,vendor/.fps,misc/qsee,vendor_de}` у `/var/lib/berlin-fingerprint/` зі збереженням власника і прав).
+- **Інтеграція Droidian:**
+  - Drop-in `/etc/systemd/system/droidian-fpd.service.d/99-berlin-hybris.conf` (`After=/Wants=berlin-fingerprint.service` + `HYBRIS_LD_LIBRARY_PATH`).
+  - `droidian-fpd.service` (`org.droidian.fingerprint`, база `/var/lib/droidian-fpd/100000/fingerprints.db`) та `fpd-unlockd.service` у статусі `active`.
+- **Перевірено на телефоні (холодний старт Slot B):** `goodix_fod_mmi` завантажено (refcount `3`), `berlin-fingerprint.service`, `droidian-fpd.service`, `fpd-unlockd.service` — `active`, `setActiveGroup` і `enumerate_cb` пройшли, `org.droidian.fingerprint` зареєстровано на system D-Bus, EFS `sdd/sdd14/sde12..14/sde2` — `ro=1 w=0 sec=0`, `sdf14` — `w=0 sec=0`.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту

@@ -1,0 +1,18 @@
+[Unit]
+Description=Berlin Goodix Fingerprint, QSEECom & Gatekeeper HAL Supervisor
+After=berlin-efs-guard.service lxc@android.service berlin-persist-shadow.service
+Requires=lxc@android.service
+Before=droidian-fpd.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/python3 -Bu /usr/local/libexec/berlin-fingerprint-supervisor.py
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=90
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
