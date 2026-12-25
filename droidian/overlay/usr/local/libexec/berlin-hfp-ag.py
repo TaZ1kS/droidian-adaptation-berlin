@@ -51,6 +51,7 @@ class SLIMBusSCOBridge:
         self.bridge_sock = bridge_sock
         self.stop_event = threading.Event()
         self.arecord = None
+        self.aplay = None
         self.thread = threading.Thread(target=self._run, daemon=True)
         self._closed = False
         self._lock = threading.Lock()
@@ -66,11 +67,14 @@ class SLIMBusSCOBridge:
             self._closed = True
             proc = self.arecord
             self.arecord = None
-        if proc is not None:
-            try:
-                proc.terminate()
-            except OSError:
-                pass
+            play_proc = self.aplay
+            self.aplay = None
+        for p in (proc, play_proc):
+            if p is not None:
+                try:
+                    p.terminate()
+                except OSError:
+                    pass
         try:
             self.bridge_sock.close()
         except OSError:
@@ -98,6 +102,10 @@ class SLIMBusSCOBridge:
         self._amixer_set("BT SampleRate RX", "KHZ_8")
         self._amixer_set("BT SampleRate TX", "KHZ_8")
         self._amixer_set("MultiMedia1 Mixer SLIM_7_TX", "1")
+        self._amixer_set("SLIMBUS_7_RX Audio Mixer MultiMedia2", "1")
+        proc = None
+        aplay_proc = None
+        play_fd = None
         try:
             proc = subprocess.Popen(
                 [
@@ -120,11 +128,42 @@ class SLIMBusSCOBridge:
                 stderr=subprocess.PIPE,
                 bufsize=0,
             )
+            try:
+                aplay_proc = subprocess.Popen(
+                    [
+                        "aplay",
+                        "-D",
+                        "hw:0,1",
+                        "-f",
+                        "S16_LE",
+                        "-r",
+                        "8000",
+                        "-c",
+                        "1",
+                        "-t",
+                        "raw",
+                        "-q",
+                        "--buffer-time=60000",
+                        "--period-time=15000",
+                    ],
+                    stdin=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    bufsize=0,
+                )
+                play_fd = aplay_proc.stdin.fileno()
+                os.set_blocking(play_fd, False)
+            except Exception as e:
+                log(f"warn: aplay start failed (mic-only mode): {e}")
+                aplay_proc = None
+                play_fd = None
             with self._lock:
                 if self._closed:
                     proc.terminate()
+                    if aplay_proc is not None:
+                        aplay_proc.terminate()
                     return
                 self.arecord = proc
+                self.aplay = aplay_proc
 
             cap_fd = proc.stdout.fileno()
             os.set_blocking(cap_fd, False)
@@ -133,6 +172,7 @@ class SLIMBusSCOBridge:
 
             pcm_buf = bytearray()
             total_tx = 0
+            total_rx = 0
             while not self.stop_event.is_set():
                 try:
                     rlist, _, xlist = select.select(
@@ -166,6 +206,22 @@ class SLIMBusSCOBridge:
                         if not rx:
                             log("PA closed SCO bridge socket")
                             break
+                        if play_fd is not None:
+                            try:
+                                written = os.write(play_fd, rx)
+                                if written > 0:
+                                    total_rx += written
+                            except BlockingIOError:
+                                pass
+                            except OSError as e:
+                                err = ""
+                                if aplay_proc is not None and aplay_proc.stderr is not None:
+                                    try:
+                                        err = aplay_proc.stderr.read().decode("utf-8", errors="ignore").strip()
+                                    except Exception:
+                                        pass
+                                log(f"warn: aplay write failed ({e}) {err}")
+                                play_fd = None
                     except BlockingIOError:
                         pass
                     except OSError:
@@ -199,27 +255,29 @@ class SLIMBusSCOBridge:
                                     log("PA closed SCO bridge during send")
                                     self.stop_event.set()
                                 break
-            log(f"SLIMbus bridge stopped ({mask_mac(self.card.remote_addr)}, tx_bytes={total_tx})")
+            log(f"SLIMbus bridge stopped ({mask_mac(self.card.remote_addr)}, tx_bytes={total_tx}, rx_bytes={total_rx})")
         except Exception as e:
             log(f"SLIMbus bridge error: {e}")
         finally:
+            self._amixer_set("SLIMBUS_7_RX Audio Mixer MultiMedia2", "0")
             self._amixer_set("MultiMedia1 Mixer SLIM_7_TX", "0")
             self.stop()
-            if 'proc' in locals() and proc is not None:
-                try:
-                    proc.wait(timeout=1)
-                except Exception:
+            for p in (proc, aplay_proc):
+                if p is not None:
                     try:
-                        proc.kill()
-                        proc.wait(timeout=1)
+                        p.wait(timeout=1)
                     except Exception:
-                        pass
-                for stream in (proc.stdout, proc.stderr):
-                    try:
-                        if stream:
-                            stream.close()
-                    except Exception:
-                        pass
+                        try:
+                            p.kill()
+                            p.wait(timeout=1)
+                        except Exception:
+                            pass
+                    for stream in (p.stdin, p.stdout, p.stderr):
+                        try:
+                            if stream:
+                                stream.close()
+                        except Exception:
+                            pass
             GLib.idle_add(self.card.on_bridge_stopped, self)
 
 
