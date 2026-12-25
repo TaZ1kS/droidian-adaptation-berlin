@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 
 import dbus
 import dbus.mainloop.glib
@@ -663,6 +664,157 @@ class HandsfreeAudioManager(dbus.service.Object):
         pass
 
 
+PA_CMD = [
+    "sudo",
+    "-u",
+    "droidian",
+    "env",
+    "XDG_RUNTIME_DIR=/run/user/32011",
+    "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/32011/bus",
+]
+
+
+class A2DPAutoRestore:
+    """Watches PulseAudio server events and restores bluez_card.* from
+    headset_head_unit (8 kHz mono) back to a2dp_sink (high-fidelity stereo)
+    when the user switches the default microphone away from Bluetooth.
+    """
+
+    def __init__(self):
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.last_default_source = None
+
+    def start(self):
+        self.thread.start()
+
+    @staticmethod
+    def _pactl(*args, timeout=3):
+        try:
+            r = subprocess.run(
+                PA_CMD + ["pactl", *args],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=timeout,
+            )
+            return r.stdout if r.returncode == 0 else ""
+        except Exception:
+            return ""
+
+    def _get_default_source(self):
+        out = self._pactl("info")
+        for line in out.splitlines():
+            if line.startswith("Default Source:"):
+                return line.split(":", 1)[1].strip()
+        return ""
+
+    def _has_active_bluez_recording(self):
+        sources_out = self._pactl("list", "short", "sources")
+        bt_src_indices = set()
+        for line in sources_out.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 2 and parts[1].startswith("bluez_source."):
+                bt_src_indices.add(parts[0].strip())
+        if not bt_src_indices:
+            return False
+        outputs = self._pactl("list", "short", "source-outputs")
+        for line in outputs.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 3 and parts[2].strip() in bt_src_indices:
+                return True
+        return False
+
+    def _find_cards_to_restore(self):
+        out = self._pactl("list", "cards")
+        cards = []
+        name = None
+        active = None
+        a2dp_avail = False
+
+        def _flush():
+            if name == "droid_card.primary" and active in (
+                "voicecall",
+                "voicecall-record",
+                "communication",
+            ):
+                return "ABORT"
+            if (
+                name
+                and name.startswith("bluez_card.")
+                and active == "headset_head_unit"
+                and a2dp_avail
+            ):
+                cards.append(name)
+            return None
+
+        for raw in out.splitlines():
+            line = raw.strip()
+            if line.startswith("Name:"):
+                if _flush() == "ABORT":
+                    return []
+                name = line.split(":", 1)[1].strip()
+                active = None
+                a2dp_avail = False
+            elif line.startswith("Active Profile:"):
+                active = line.split(":", 1)[1].strip()
+            elif line.startswith("a2dp_sink:") and "available: yes" in line:
+                a2dp_avail = True
+        if _flush() == "ABORT":
+            return []
+        return cards
+
+    def _maybe_restore_a2dp(self):
+        time.sleep(0.3)
+        current = self._get_default_source()
+        if not current or current.startswith("bluez_source."):
+            self.last_default_source = current or self.last_default_source
+            return
+        self.last_default_source = current
+        if self._has_active_bluez_recording():
+            return
+        cards = self._find_cards_to_restore()
+        for card in cards:
+            self._pactl("set-card-profile", card, "a2dp_sink")
+            log("auto-restored a2dp_sink after default source switched away from Bluetooth")
+
+    def _run(self):
+        while True:
+            proc = None
+            try:
+                self.last_default_source = self._get_default_source()
+                proc = subprocess.Popen(
+                    PA_CMD + ["pactl", "subscribe"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    bufsize=1,
+                )
+                for line in proc.stdout:
+                    if "Event 'change' on server" not in line:
+                        continue
+                    current = self._get_default_source()
+                    if not current or current == self.last_default_source:
+                        continue
+                    self.last_default_source = current
+                    if not current.startswith("bluez_source."):
+                        self._maybe_restore_a2dp()
+            except Exception as e:
+                log(f"warn: A2DPAutoRestore loop error: {e}")
+            finally:
+                if proc is not None:
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=1)
+                    except Exception:
+                        pass
+                    if proc.stdout is not None:
+                        try:
+                            proc.stdout.close()
+                        except Exception:
+                            pass
+            time.sleep(2.0)
+
+
 class HFPAGDaemon:
     def __init__(self):
         dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
@@ -686,6 +838,8 @@ class HFPAGDaemon:
     def start(self):
         self._register_bluez_profile()
         self._start_sco_listener()
+        self.a2dp_restore = A2DPAutoRestore()
+        self.a2dp_restore.start()
         log("daemon started and claimed org.ofono")
 
     def _register_bluez_profile(self):
