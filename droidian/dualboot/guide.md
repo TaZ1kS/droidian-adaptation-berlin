@@ -184,6 +184,16 @@
 - Конфліктуючі `iio-sensor-proxy.service` та `sensorfwd.service` вимкнено й замасковано.
 - **Сумісність перевірок запису з `berlin-boot-success.service`:** оскільки `berlin-boot-success.service` один раз після свіча слота оновлює біт `ok=True` у GPT на `sdc`/`sdf`, перевірки `ALL_LUNS` у `berlin-persist-shadow.py`, `berlin-mm-gps.py` і `guard.py` переведено на **дельту** від базового знімка (при цьому абсолютні `ro=1 w=0 sec=0` на `sdd14`, `sde12..14`, `sde2`, `ro=1` на `sdd` та `w=0 sec=0` на `sdf14` залишаються строго обов'язковими).
 
+### Приховування зайвих аудіопотоків і портів (`audio-fix/`)
+За замовчуванням у PulseAudio показувалися зайві віртуальні потоки (`sink.deep_buffer`, `sink.fake.sco`, `source.fake.sco` і їхні monitor-и) та неіснуючі порти `module-droid-card` (`Line Out`, `Dock Headset`, `HDMI Out`, `Proxy`, `BT SCO*`, `USB*`, `Built-In Back Mic`, `FM tuner`).
+- `gen-pulse-audio-policy.py`: генерує `/etc/pulse/berlin-audio-policy.xml` із `/usr/local/share/berlin-voice/audio_policy_configuration.xml` (еталонні XML для Android HAL не змінюються), видаляючи `<mixPort name="deep_buffer">`, неіснуючі `devicePort`, відповідні `route` та згадки у `sources` (`AttachedDevices`: лише `Earpiece`, `Speaker`, `Telephony Tx`, `Built-In Mic`, `Telephony Rx`).
+- `arm_droid_card_custom.pa` (`/etc/pulse/arm_droid_card_custom.pa`): завантажує `module-droid-card rate=48000 voice_virtual_stream=true config=/etc/pulse/berlin-audio-policy.xml` (без `options=output_deep_buffer=false`, оскільки `module-droid-card.so` у `pulseaudio-modules-droid-modern 14.2.103` не приймає ключ `options` у `valid_modargs`).
+- `patch-default-pa.py`: створює `/etc/pulse/default.pa` як звичайний файл із `/usr/lib/pulseaudio-config-droid/default.pa.droid`, коментуючи лише застарілі Ubuntu Touch заглушки `sink.fake.sco` і `source.fake.sco`. Bluetooth A2DP/HFP (`module-bluez5-discover`) і USB-C ALSA (`module-udev-detect`) збережено.
+- **Результат після перезапуску `berlin-audio-persist.service` і `callaudiod`:**
+  - Sinks: лише `sink.primary_output` (порти: `output-parking`, `output-earpiece`, `output-speaker`; активний `output-speaker`).
+  - Sources: лише `sink.primary_output.monitor` і `source.primary_input` (порти: `input-parking`, `input-builtin_mic`; активний `input-builtin_mic`).
+  - Усі профілі `droid_card.primary` (`default`, `voicecall`, `voicecall-record`, `communication`, `ringtone`, `off`) збережено; `callaudiod` відповідає на `SpeakerState`.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
