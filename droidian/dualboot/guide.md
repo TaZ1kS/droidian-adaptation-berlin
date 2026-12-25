@@ -341,6 +341,7 @@
   - `delete_all_users` і `delete_all_users_legacy` перенаправляються на `delete_user(32011)` / `delete_user_legacy(32011)`, щоб слот Android `uid=0` ніколи не можна було затерти.
   - Збережено кешування handle для обходу `rc == -30` у `libbiometry_fp_api.so` (під перемапленим `muid`).
 - **Перевірено на телефоні:** `berlin-fingerprint` та `droidian-fpd` — `active`, `libberlin_gk_fix.so` завантажено в `android.hardware.gatekeeper@1.0-service-qti`, `IGatekeeper/default` та `IBiometricsFingerprint/default` доступні через `binder-wait`, EFS `sdd/sdd14/sde12..14/sde2` (`ro=1 w=0 sec=0`), `sdf14` (`ro=0 w=0 sec=0`).
+- **Порядок налаштування відбитків у dual-boot (підтверджено на залізі):** на Qualcomm Keymaster 4.1 TA (`TA 4.558`) виклик `Gatekeeper::enroll()` змінює стан спільного апаратного RPMB навіть при `uid=32011`, тоді як щоденне завантаження та розблокування вже зареєстрованим відбитком (`authenticate()`) не змінюють RPMB. Тому правильний порядок налаштування: (1) зняти PIN/відбиток в Android → (2) зареєструвати відбитки в Droidian → (3) поставити PIN і відбиток в Android. Після цього обидві ОС без проблем перемикаються й розблоковуються своїми відбитками/PIN.
 
 ---
 
