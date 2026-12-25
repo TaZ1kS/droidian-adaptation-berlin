@@ -34,9 +34,28 @@ ORIENT_LOCK_KEY = "orientation-lock"
 
 ORIENT_TO_TRANSFORM = {
     "normal": "normal",
-    "right-up": "90",
+    "left-up": "90",
     "bottom-up": "180",
-    "left-up": "270",
+    "right-up": "270",
+}
+
+PHYSICAL_BOTTOM_LEFT_ANCHORS = {
+    "normal": (
+        {"BOTTOM": True, "LEFT": True, "TOP": False, "RIGHT": False},
+        {"BOTTOM": 24, "LEFT": 20, "TOP": 0, "RIGHT": 0},
+    ),
+    "90": (
+        {"TOP": True, "LEFT": True, "BOTTOM": False, "RIGHT": False},
+        {"TOP": 20, "LEFT": 24, "BOTTOM": 0, "RIGHT": 0},
+    ),
+    "180": (
+        {"TOP": True, "RIGHT": True, "BOTTOM": False, "LEFT": False},
+        {"TOP": 24, "RIGHT": 20, "BOTTOM": 0, "LEFT": 0},
+    ),
+    "270": (
+        {"BOTTOM": True, "RIGHT": True, "TOP": False, "LEFT": False},
+        {"BOTTOM": 20, "RIGHT": 24, "TOP": 0, "LEFT": 0},
+    ),
 }
 
 SHOW_DURATION_MS = 2000
@@ -331,11 +350,27 @@ class ZpupeRotateButton:
             self.win.hide()
         return False
 
-    def _show_button(self, target_transform: str) -> None:
+    def _set_physical_bottom_left_anchor(self, cur_transform: str) -> None:
+        anchors, margins = PHYSICAL_BOTTOM_LEFT_ANCHORS.get(
+            cur_transform, PHYSICAL_BOTTOM_LEFT_ANCHORS["normal"]
+        )
+        edge_map = {
+            "TOP": GtkLayerShell.Edge.TOP,
+            "BOTTOM": GtkLayerShell.Edge.BOTTOM,
+            "LEFT": GtkLayerShell.Edge.LEFT,
+            "RIGHT": GtkLayerShell.Edge.RIGHT,
+        }
+        for name, edge in edge_map.items():
+            GtkLayerShell.set_anchor(self.win, edge, anchors[name])
+            GtkLayerShell.set_margin(self.win, edge, margins[name])
+
+    def _show_button(self, target_transform: str, cur_transform: str) -> None:
         self.pending_transform = target_transform
         self._cancel_hide_timer()
-        if not self.win.get_visible():
-            self.win.show()
+        if self.win.get_visible():
+            self.win.hide()
+        self._set_physical_bottom_left_anchor(cur_transform)
+        self.win.show()
         self.hide_timer_id = GLib.timeout_add(SHOW_DURATION_MS, self._hide_button)
 
     def _consider_orientation(self, orient: str) -> None:
@@ -351,7 +386,7 @@ class ZpupeRotateButton:
         if target == cur_tf:
             self._hide_button()
             return
-        self._show_button(target)
+        self._show_button(target, cur_tf)
 
     def _on_button_clicked(self, _btn: Gtk.Button) -> None:
         target = self.pending_transform
