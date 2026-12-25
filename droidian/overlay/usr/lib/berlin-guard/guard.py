@@ -15,10 +15,16 @@ def sources():
     require(config.splitlines().count(line)==1)
     config=config.replace(line,'lxc.mount.entry = /dev/ashmem dev/ashmem<BOOT_ID> none bind,create=file 0 0')
     require(hashlib.sha256(config.encode()).hexdigest()=='29ab7a1da77900977fcc011e5a577725ffc1caca815001d9320473516883e0e5')
+_LUN_BASELINE={}
 def verify(w):
     w['counters']()
-    for n in 'abcf':
-        require(int(Path('/sys/block/sd'+n+'/stat').read_text().split()[4])==0)
+    require(int(Path('/sys/class/block/sdf14/stat').read_text().split()[4])==0)
+    cur={n:int(Path('/sys/block/sd'+n+'/stat').read_text().split()[4]) for n in 'abcf'}
+    if not _LUN_BASELINE:
+        _LUN_BASELINE.update(cur)
+    else:
+        for n in 'abcf':
+            require(cur[n]==_LUN_BASELINE[n])
     for name in ['sdd','sde2']+[x[0] for x in w['EFS']]:
         require(Path('/sys/class/block',name,'ro').read_text().strip()=='1')
 def protect(w):

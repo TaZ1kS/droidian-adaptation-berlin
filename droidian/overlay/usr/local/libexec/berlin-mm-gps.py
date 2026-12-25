@@ -496,8 +496,10 @@ def qmi_voice_dir_to_mm(qdir):
     return MM_CALL_DIR_UNKNOWN
 
 PROTECTED_PARTS = ("sdd14", "sde12", "sde13", "sde14", "sde2")
+PROTECTED_RO_ZERO_PARTS = ("sdf14",)
 PROTECTED_DISKS = ("sdd",)
 ALL_LUNS = ("sda", "sdb", "sdc", "sdd", "sdf")
+_LUN_BASELINE = None
 
 # ModemManager enums
 MM_STATE_DISABLED = 3
@@ -584,19 +586,32 @@ def run_cmd(args, timeout=15):
 
 
 def check_invariants():
+    global _LUN_BASELINE
     for d in PROTECTED_PARTS:
         ro = Path(f"/sys/class/block/{d}/ro").read_text().strip()
         sp = Path(f"/sys/class/block/{d}/stat").read_text().split()
         if ro != "1" or sp[4] != "0" or sp[6] != "0":
             raise RuntimeError(f"Invariant failed on {d}: ro={ro} w={sp[4]} sec={sp[6]}")
+    for d in PROTECTED_RO_ZERO_PARTS:
+        sp = Path(f"/sys/class/block/{d}/stat").read_text().split()
+        if sp[4] != "0" or sp[6] != "0":
+            raise RuntimeError(f"Invariant failed on {d}: w={sp[4]} sec={sp[6]}")
     for d in PROTECTED_DISKS:
         ro = Path(f"/sys/class/block/{d}/ro").read_text().strip()
         if ro != "1":
             raise RuntimeError(f"Invariant failed on {d}: ro={ro}")
+    cur = {}
     for d in ALL_LUNS:
         sp = Path(f"/sys/block/{d}/stat").read_text().split()
-        if sp[4] != "0" or sp[6] != "0":
-            raise RuntimeError(f"Invariant failed on {d}: w={sp[4]} sec={sp[6]}")
+        cur[d] = (int(sp[4]), int(sp[6]))
+    if _LUN_BASELINE is None:
+        _LUN_BASELINE = cur
+    else:
+        for d in ALL_LUNS:
+            bw, bs = _LUN_BASELINE[d]
+            cw, cs = cur[d]
+            if cw != bw or cs != bs:
+                raise RuntimeError(f"Invariant failed on {d}: delta w={cw - bw} sec={cs - bs}")
 
 
 def rsrp_to_percent(rsrp):

@@ -356,10 +356,10 @@ class BerlinSensorsProxy:
         now = time.monotonic()
         if not force and self.first_sample_sent:
             delta = abs(lux - self.light_level)
-            thresh = max(1.0, self.light_level * 0.08)
+            thresh = max(0.5, self.light_level * 0.05)
             if delta < thresh:
                 return
-            if (now - self.last_emit_ts) < 0.45:
+            if (now - self.last_emit_ts) < 0.30:
                 return
         self.light_level = lux
         self.last_emit_ts = now
@@ -406,6 +406,7 @@ class BerlinSensorsProxy:
             self.tx_id += 1
             _qmi_send_client_req(s, self.svc_addr, self.tx_id, req)
             self.stream_sock = s
+            self.first_sample_sent = False
             self.stream_watch_id = GLib.io_add_watch(
                 s.fileno(), GLib.IO_IN, self._on_stream_readable
             )

@@ -1,2 +1,7 @@
 [org.gnome.desktop.interface]
 show-battery-percentage=true
+
+[org.gnome.settings-daemon.plugins.power]
+ambient-enabled=true
+ambient-brightness-points={0: 8, 10: 18, 40: 32, 120: 48, 300: 65, 800: 82, 2500: 100}
+ambient-light-max=2500
