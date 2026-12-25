@@ -241,6 +241,7 @@
   - Drop-in `/etc/systemd/system/droidian-fpd.service.d/99-berlin-hybris.conf` (`After=/Wants=berlin-fingerprint.service` + `HYBRIS_LD_LIBRARY_PATH`).
   - `droidian-fpd.service` (`org.droidian.fingerprint`, база `/var/lib/droidian-fpd/100000/fingerprints.db`) та `fpd-unlockd.service` у статусі `active`.
 - **Перевірено на телефоні (холодний старт Slot B):** `goodix_fod_mmi` завантажено (refcount `3`), `berlin-fingerprint.service`, `droidian-fpd.service`, `fpd-unlockd.service` — `active`, `setActiveGroup` і `enumerate_cb` пройшли, `org.droidian.fingerprint` зареєстровано на system D-Bus, EFS `sdd/sdd14/sde12..14/sde2` — `ro=1 w=0 sec=0`, `sdf14` — `w=0 sec=0`.
+- **Підтверджено користувачем:** жива реєстрація відбитка в Налаштуваннях та розблокування працюють; зашифровані шаблони (`finger_0_0.so`, `finger_0_0_bak.so`, `auth_token_0.so`, власник `system:system`) і `/var/lib/droidian-fpd/100000/fingerprints.db` автоматично збережені в `/var/lib/berlin-fingerprint/vendor_de/100000/fpdata/`.
 
 ---
 
