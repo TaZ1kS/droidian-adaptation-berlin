@@ -296,6 +296,27 @@
   - `usr/local/src/berlin-waydroid/berlin-waydroid-autofreeze.c` (+ `wlr-foreign-toplevel-management-unstable-v1.xml`) компілюється в `/usr/local/libexec/berlin-waydroid-autofreeze` (`wayland-client` + `gio-2.0`) і запускається user-юнітом `/etc/systemd/user/berlin-waydroid-autofreeze.service` (`enabled`, ~1.2 MiB RAM, 0% CPU).
   - Повністю event-driven: слухає `zwlr_foreign_toplevel_manager_v1` (вікна `app_id='Waydroid'`) і `org.gnome.ScreenSaver` (`ActiveChanged`). Через **5 с** у фоні / при блокуванні екрана викликає `id.waydro.ContainerManager.Freeze()` (`cgroup.freeze=1`, CPU падає з `18.7%` до **`0.00%`**); при поверненні у вікно Waydroid миттєво викликає `Unfreeze()`.
 
+### Швидкий холодний старт LTE / SMS / Voice (<= 3 с після Phosh)
+- **Проблема:** раніше `berlin-netmgrd.sh` чекав появи `wlan0` (`+12.3 с`), а `berlin-mm-gps.py` мав послідовний `wait_for_iface("rmnet_data0")` перед `ensure_ready()`, фіксовані `sleep(1.5)` / `sleep(5.0)` та 5-секундний `poll_loop` під час пошуку мережі — через це `qrtr0` активувався лише на `40.20 с` (`+16.91 с` після `Phosh ready` на `23.29 с`).
+- **Рішення:**
+  - `droidian/overlay/usr/local/libexec/berlin-netmgrd.sh`: прибрано очікування `wlan0` (чекає лише `subsys5/state == ONLINE`), крок опитування `subsys5`, Android `init second_stage` та вузлів `ipa*` зменшено до `0.2 с`, прибрано фінальний `sleep 0.5`.
+  - `droidian/overlay/usr/local/libexec/berlin-mm-gps.py`:
+    - `wait_for_iface("rmnet_data0")` (`0.15 с` опитування) і `ensure_ready()` запускаються паралельно через `asyncio.gather()`.
+    - В `ensure_ready()` прибрано `sleep(1.5)` / `sleep(5.0)` (опитування QRTR і DMS кожні `0.2 с`), а очікування UIM коректно чекає появи `aid0` і переходу `gwp=0x0000, app0_state=7` (одноразовий `0x0038` після появи `aid0`).
+    - Перед експортом `org.freedesktop.ModemManager1` додано коротке очікування (до `6 с`, крок `0.2 с`) до `registered && ps_state == MM_PS_ATTACHED`, щоб `NetworkManager` не спалював усі спроби автопідключення на неготовому модемі.
+    - В `start_pdn()` замість `sleep(1.5)` виставлено короткий settle-delay `0.8 с` (потрібен Android `netmgrd`, який через ~120 мс після `WDS START` скидає `rmnet_data0`) + опитування `GET_CURRENT_SETTINGS` кожні `0.15 с`.
+    - В `poll_loop()` при незареєстрованому модемі інтервал опитування скорочено з `5.0 с` до `0.5 с`.
+- **Результат на чистому холодному старті:**
+  | Етап | До | Після | Відносно `Phosh ready` |
+  | --- | ---: | ---: | ---: |
+  | `rmnet_data0` в IPA | `31.37 с` | **`18.62 с`** | `-4.67 с` |
+  | `Phosh ready` | `23.29 с` | `23.29 с` | `0.00 с` |
+  | `ModemManager` (LTE `state=8`, Voice, SMS/WMS) | `38.27 с` | **`23.05 с`** | **`-0.24 с`** |
+  | `bearer connected` (`rmnet_data0`) | `40.10 с` | **`24.24 с`** | **`+0.96 с`** |
+  | `NetworkManager` `qrtr0` activated (LTE Інтернет) | `40.20 с` | **`24.70 с`** | **`+1.41 с`** |
+  | `wlan0` activated | `33.35 с` | **`32.95 с`** | — |
+- **Перевірено на телефоні:** `rmnet_data0` активний з IPv4 і `default` маршрутом, `ping` через `rmnet_data0` (`2/2`, `0% loss`, `20.6 ms`), `mmcli -m 0` (`connected`, `lte`, `home`, `attached`), усі 9 основних сервісів `active`, EFS `sdd/sdd14/sde12..14/sde2` (`ro=1 w=0 sec=0`), `sdf14` (`0/0`).
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту

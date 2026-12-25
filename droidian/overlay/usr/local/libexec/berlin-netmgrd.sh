@@ -8,18 +8,17 @@ MOD_CTL="${MOD_DIR}/rmnet_ctl.ko"
 MOD_CORE="${MOD_DIR}/rmnet_core.ko"
 RADIO_GID=1001
 
-# 0. Let berlin-wifi.service finish modem, WPSS, and wlan0 bring-up undisturbed
+# 0. Wait for modem subsystem (subsys5) to come ONLINE (do not block on WPSS/wlan0)
 i=0
-while [ "$i" -lt 120 ]; do
+while [ "$i" -lt 600 ]; do
     s5="$(cat /sys/bus/msm_subsys/devices/subsys5/state 2>/dev/null || true)"
-    if [ "$s5" = "ONLINE" ] && { [ -d /sys/class/net/wlan0 ] || [ "$i" -ge 90 ]; }; then
-        echo "berlin-netmgrd: modem ONLINE (wlan0=$([ -d /sys/class/net/wlan0 ] && echo yes || echo no)) at t=${i}s"
+    if [ "$s5" = "ONLINE" ]; then
+        echo "berlin-netmgrd: modem ONLINE at step=${i} (wlan0=$([ -d /sys/class/net/wlan0 ] && echo yes || echo no))"
         break
     fi
-    sleep 1
+    sleep 0.2
     i=$((i + 1))
 done
-sleep 0.5
 
 # 1. Load rmnet_ctl / rmnet_core idempotently
 if ! grep -q '^rmnet_ctl ' /proc/modules; then
@@ -34,7 +33,7 @@ fi
 # 2. Locate Android container init PID (second_stage)
 APID=""
 i=0
-while [ "$i" -lt 60 ]; do
+while [ "$i" -lt 150 ]; do
     for p in /proc/[0-9]*; do
         [ -r "$p/cmdline" ] || continue
         if tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -q '/system/bin/init second_stage'; then
@@ -43,7 +42,7 @@ while [ "$i" -lt 60 ]; do
         fi
     done
     [ -n "$APID" ] && break
-    sleep 0.5
+    sleep 0.2
     i=$((i + 1))
 done
 [ -n "$APID" ] || { echo "berlin-netmgrd: Android init (second_stage) PID not found" >&2; exit 1; }
@@ -54,8 +53,8 @@ AR="/proc/${APID}/root"
 for cls in ipa ipaNatTable ipaIpv6CTTable ipa_adpl ipa_odl_ctl ipa_tethering_bridge; do
     devfile="/sys/class/${cls}/${cls}/dev"
     w=0
-    while [ ! -r "$devfile" ] && [ "$w" -lt 30 ]; do
-        sleep 0.5
+    while [ ! -r "$devfile" ] && [ "$w" -lt 75 ]; do
+        sleep 0.2
         w=$((w + 1))
     done
     [ -r "$devfile" ] || { echo "berlin-netmgrd: missing $devfile" >&2; exit 1; }

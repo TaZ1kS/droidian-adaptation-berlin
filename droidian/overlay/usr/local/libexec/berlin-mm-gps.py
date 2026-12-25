@@ -719,7 +719,7 @@ class QmiClient:
         while time.monotonic() < deadline:
             if all(self.qrtr_lookup(svc) for svc in (2, 3, 11, 1)):
                 break
-            time.sleep(1.5)
+            time.sleep(0.2)
         else:
             missing = [svc for svc in (2, 3, 11, 1) if not self.qrtr_lookup(svc)]
             raise RuntimeError(f"QRTR services missing after 60s: {missing}")
@@ -730,25 +730,35 @@ class QmiClient:
             mode = o[0x01][0] if 0x01 in o and o[0x01] else None
             if mode != 0:
                 self._qmi_once(2, 0x002E, struct.pack("<BHB", 0x01, 1, 0))
-                time.sleep(5.0)
-                o = self._qmi_once(2, 0x002D)
-                mode = o[0x01][0] if 0x01 in o and o[0x01] else None
+                dms_deadline = time.monotonic() + 6.0
+                while time.monotonic() < dms_deadline:
+                    time.sleep(0.2)
+                    o = self._qmi_once(2, 0x002D)
+                    mode = o[0x01][0] if 0x01 in o and o[0x01] else None
+                    if mode == 0:
+                        break
             print(f"berlin-mm: DMS mode={mode}", flush=True)
 
             # 2. UIM PRIMARY_GW_PROVISIONING ready (state=7)
-            o = self._qmi_once(11, 0x002F)
-            gwp, st0, aid0 = self._parse_uim(o)
-            if gwp == 0xFFFF and st0 != 7 and aid0:
-                t01 = struct.pack("<BHBB", 0x01, 2, 0, 1)
-                t10_val = struct.pack("<BB", 1, len(aid0)) + aid0
-                t10 = struct.pack("<BH", 0x10, len(t10_val)) + t10_val
-                self._qmi_once(11, 0x0038, t01 + t10)
-                deadline = time.monotonic() + 15.0
-                while time.monotonic() < deadline:
-                    time.sleep(1.5)
-                    gwp, st0, _ = self._parse_uim(self._qmi_once(11, 0x002F))
-                    if gwp == 0x0000 and st0 == 7:
-                        break
+            uim_deadline = time.monotonic() + 15.0
+            uim_activated = False
+            gwp = None
+            st0 = None
+            while True:
+                o = self._qmi_once(11, 0x002F)
+                gwp, st0, aid0 = self._parse_uim(o)
+                if gwp == 0x0000 and st0 == 7:
+                    break
+                if not uim_activated and gwp == 0xFFFF and st0 != 7 and aid0:
+                    t01 = struct.pack("<BHBB", 0x01, 2, 0, 1)
+                    t10_val = struct.pack("<BB", 1, len(aid0)) + aid0
+                    t10 = struct.pack("<BH", 0x10, len(t10_val)) + t10_val
+                    r = self._qmi_once(11, 0x0038, t01 + t10)
+                    if self._res_of(r) == (0, 0):
+                        uim_activated = True
+                if time.monotonic() >= uim_deadline:
+                    break
+                time.sleep(0.2)
             print(
                 f"berlin-mm: UIM gwp={f'0x{gwp:04x}' if gwp is not None else None} app0_state={st0}",
                 flush=True,
@@ -900,8 +910,18 @@ class QmiClient:
                 self._wds_sock = s
                 self._wds_ep = (wn, wp)
                 self._wds_handle = handle
-                time.sleep(1.5)
-                cfg = self._get_current_settings_locked()
+                # Allow Android netmgrd (~120 ms) to finish resetting rmnet_data0 after WDS START
+                time.sleep(0.8)
+                cfg = {}
+                cfg_deadline = time.monotonic() + 4.0
+                while time.monotonic() < cfg_deadline:
+                    try:
+                        cfg = self._get_current_settings_locked()
+                        if cfg.get("address"):
+                            break
+                    except Exception:
+                        pass
+                    time.sleep(0.15)
                 if not cfg.get("address"):
                     raise RuntimeError("WDS GET_CURRENT_SETTINGS returned no IPv4 address")
 
@@ -3445,8 +3465,12 @@ class BerlinMMManager:
                     await asyncio.to_thread(self.voice_audio.maintain_voice_audio)
             except Exception as exc:
                 print(f"berlin-mm: poll error: {exc}", flush=True)
-            wait_s = 2.0 if self.has_active_call() else 5.0
-            nas_tick = (nas_tick + 1) % (3 if self.has_active_call() else 1)
+            if self.enabled and not self.last_nas.get("registered"):
+                wait_s = 0.5
+                nas_tick = 0
+            else:
+                wait_s = 2.0 if self.has_active_call() else 5.0
+                nas_tick = (nas_tick + 1) % (3 if self.has_active_call() else 1)
             try:
                 await asyncio.wait_for(stop_event.wait(), timeout=wait_s)
             except asyncio.TimeoutError:
@@ -3458,13 +3482,12 @@ async def wait_for_iface(iface, timeout=180.0):
     while time.monotonic() < deadline:
         if Path(f"/sys/class/net/{iface}").exists():
             return
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(0.15)
     raise RuntimeError(f"Interface {iface} not present (is netmgrd running?)")
 
 
 async def run_service():
     check_invariants()
-    await wait_for_iface(DATA_IFACE)
 
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -3474,8 +3497,15 @@ async def run_service():
     bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
     manager = BerlinMMManager(bus)
 
-    await asyncio.to_thread(manager.qmi.ensure_ready)
+    await asyncio.gather(
+        wait_for_iface(DATA_IFACE),
+        asyncio.to_thread(manager.qmi.ensure_ready),
+    )
     nas = await asyncio.to_thread(manager.qmi.poll_nas)
+    nas_deadline = time.monotonic() + 6.0
+    while (not nas["registered"] or nas["ps_state"] != MM_PS_ATTACHED) and time.monotonic() < nas_deadline:
+        await asyncio.sleep(0.2)
+        nas = await asyncio.to_thread(manager.qmi.poll_nas)
 
     # Export objects BEFORE claiming org.freedesktop.ModemManager1 name
     manager.export_all()
