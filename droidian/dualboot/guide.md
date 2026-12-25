@@ -317,6 +317,18 @@
   | `wlan0` activated | `33.35 с` | **`32.95 с`** | — |
 - **Перевірено на телефоні:** `rmnet_data0` активний з IPv4 і `default` маршрутом, `ping` через `rmnet_data0` (`2/2`, `0% loss`, `20.6 ms`), `mmcli -m 0` (`connected`, `lte`, `home`, `attached`), усі 9 основних сервісів `active`, EFS `sdd/sdd14/sde12..14/sde2` (`ro=1 w=0 sec=0`), `sdf14` (`0/0`).
 
+### Мікрофон Bluetooth HFP через SLIMbus (`bt-hfp-mic`)
+- **Проблема:** гарнітура з підтримкою HFP (`0000111e`) без HSP (`00001108`) не працює з `pulseaudio 14.2` без `org.ofono.HandsfreeAudioManager` (`backend-ofono.c`), а сам `ofono.service` замасковано через конфлікт із `berlin-mm-gps.py`. Крім того, Qualcomm `WCN6750` маршрутизує SCO через **SLIMbus** (`bt_fm_slim`: `SLIM_7_TX` / `SLIMBUS_7_RX`), а запис SCO-пакетів у HCI через `bluebinder` підвішував `hci0` (`Connection timed out (110)`).
+- **Рішення:**
+  - `droidian/overlay/etc/dbus-1/system.d/berlin-hfp-ag.conf`: D-Bus політика, що дозволяє `droidian` і групі `audio` звертатися до `org.ofono.HandsfreeAudioManager` / `HandsfreeAudioCard` (при цьому справжній `ofono.service` лишається `masked`).
+  - `droidian/overlay/usr/local/libexec/berlin-hfp-ag.py`: мінімальний HFP AG демон (BlueZ `Profile1` `0000111f`, SLC AT-обробник CVSD 8 кГц, `Type="gateway"`, `CardAdded` із затримкою `400 мс` для уникнення гонки з `bluez_card`, повернення `Connect()` до доставки `NewConnection` для уникнення 25-секундного D-Bus deadlock).
+  - **`SLIMBusSCOBridge`:** тримає `BTPROTO_SCO` відкритим **без** запису пакетів у HCI (щоб `hci0` не зависав), вмикає `BT SampleRate=KHZ_8` і `MultiMedia1 Mixer SLIM_7_TX=1`, читає 8 кГц s16le mono з `arecord -D hw:0,0` і передає рівні 48-байтові фрейми у `AF_UNIX, SOCK_SEQPACKET` сокет PulseAudio (`bluez_source.<MAC>.headset_head_unit`). При відключенні або поверненні на `a2dp_sink` чисто закриває `arecord` і скидає `SLIM_7_TX=0`.
+  - `droidian/overlay/etc/systemd/system/berlin-hfp-ag.service` (`enabled` у `multi-user.target.wants`).
+- **Перевірено на телефоні (живий запис + холодний старт):**
+  - A/B-тест SLIMbus `SLIM_7_TX`: без SCO — `32000` байт (`nonzero=0, peak=0, rms=0.0`); із відкритим `BTPROTO_SCO` — `48000` байт (`nonzero=6759, peak=15, rms=2.2`).
+  - End-to-end через `parec -d bluez_source.<MAC>.headset_head_unit`: **`63840` байт (`3.99 с`, `31920` семплів, `nonzero=12260, peak=794, rms=27.7`)**, `tx_bytes=80928`, повернення на `a2dp_sink` чисте, `hci0` залишається повністю чутливим.
+  - Холодний старт: `berlin-hfp-ag`, `berlin-audio-persist`, `bluebinder`, `bluetooth`, `ModemManager` (`connected / lte / attached`), `NetworkManager`, `phosh`, `lxc@android` — `active`; `ofono.service` — `masked`; `HandsfreeAudioAgent registered: codecs=[1]`; EFS `sdd/sdd14/sde12..14/sde2` (`ro=1 w=0 sec=0`), `sdf14` (`0/0`).
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту

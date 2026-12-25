@@ -1,0 +1,13 @@
+[Unit]
+Description=Berlin HFP Audio Gateway daemon for PulseAudio 14.2
+After=dbus.service bluebinder.service bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/libexec/berlin-hfp-ag.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
