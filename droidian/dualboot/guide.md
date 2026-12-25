@@ -203,12 +203,13 @@
 
 ### Кнопка пропозиції повороту в стилі Android (`rotate-button-fix/`, `settings-fix/`)
 Коли автоповорот заблоковано (`orientation-lock=true`) і екран розблоковано, при повороті пристрою знизу зліва на **2 секунди** з'являється кругла кнопка (48×48, `GtkLayerShell.Layer.OVERLAY`) для застосування нової орієнтації.
-- `zpupe-rotate-button.py` (`/usr/local/libexec/zpupe-rotate-button.py`, GTK3 + `GtkLayerShell 0.1` + `gi.require_version("Gdk", "3.0")`):
+- `zpupe-rotate-button.py` (`/usr/local/libexec/zpupe-rotate-button.py`, GTK3 + `GtkLayerShell 0.1` + `gi.require_version("Gdk", "3.0")` + `cairo`):
   - Підписується на `ClaimAccelerometer()` лише коли `orientation-lock=true` і екран не заблоковано (`org.gnome.ScreenSaver`), звільняє акселерометр при розблокуванні автоповороту, блокуванні екрана або виході.
-  - Порівнює `AccelerometerOrientation` із поточним `transform` вбудованого екрана через `org.gnome.Mutter.DisplayConfig.GetCurrentState()` і по натисканню застосовує нову орієнтацію через `ApplyMonitorsConfig(..., method=1)`.
+  - Прозоре коло без квадратного фону: очищення вікна через `cairo.OPERATOR_SOURCE`, `border-radius: 9999px`, без `box-shadow` і фону `window.background`.
+  - Порівнює `AccelerometerOrientation` із поточним `Transform:` вбудованого екрана через `wlr-randr` (`zwlr_output_manager_v1`, оскільки `phosh` ігнорує Mutter `ApplyMonitorsConfig` при `orientation-lock=true`) і по натисканню виконує `wlr-randr --output <name> --transform <normal|90|180|270>`.
 - `zpupe-rotate-button.service` (`/etc/systemd/user/zpupe-rotate-button.service`): увімкнений для `graphical-session.target`.
-- Залежності: `libgtk-layer-shell0`, `gir1.2-gtklayershell-0.1`.
-- У `zpupe-gnome-control-center.patch` додано перемикач **`Rotation Suggestion Button`** (`AdwSwitchRow`) у розділ **`zPuPe special`**, який керує `systemctl --user enable/disable --now zpupe-rotate-button.service`. `gnome-control-center` перезібрано на телефоні з рідними прапорцями Droidian (`-Ddroidian=true -Dprivileged_group=sudo -Dlocation-services=enabled`).
+- Залежності: `libgtk-layer-shell0`, `gir1.2-gtklayershell-0.1`, `python3-gi-cairo`, `wlr-randr`.
+- У `zpupe-gnome-control-center.patch` додано окремий підрозділ **`zPuPe special` → `Rotation Button`** (`AdwNavigationPage`, як `A/B Switching`) із описом і перемикачем **`Enable Rotation Button`** (`AdwSwitchRow`), який керує `systemctl --user enable/disable --now zpupe-rotate-button.service`. `gnome-control-center` перезібрано на телефоні з рідними прапорцями Droidian (`-Ddroidian=true -Dprivileged_group=sudo -Dlocation-services=enabled`).
 
 ---
 

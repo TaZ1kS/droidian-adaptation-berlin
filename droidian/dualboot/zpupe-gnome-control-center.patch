@@ -194,10 +194,10 @@ index 8ec51ce..a65b004 100644
  
 diff --git c/panels/zpupe-special/cc-zpupe-special-panel.c w/panels/zpupe-special/cc-zpupe-special-panel.c
 new file mode 100644
-index 0000000..ab419df
+index 0000000..5126ed7
 --- /dev/null
 +++ w/panels/zpupe-special/cc-zpupe-special-panel.c
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,367 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +
 +#include <config.h>
@@ -217,6 +217,7 @@ index 0000000..ab419df
 +
 +  AdwNavigationView *navigation_view;
 +  AdwActionRow      *ab_switching_row;
++  AdwActionRow      *rotation_button_menu_row;
 +  AdwSwitchRow      *rotate_button_row;
 +  AdwActionRow      *active_slot_row;
 +  AdwActionRow      *switch_slot_row;
@@ -407,6 +408,8 @@ index 0000000..ab419df
 +  self->updating_rotate_switch = TRUE;
 +  adw_switch_row_set_active (self->rotate_button_row, enabled);
 +  self->updating_rotate_switch = FALSE;
++  adw_action_row_set_subtitle (self->rotation_button_menu_row,
++                               enabled ? "Enabled" : "Disabled");
 +}
 +
 +static void
@@ -474,6 +477,13 @@ index 0000000..ab419df
 +}
 +
 +static void
++on_rotation_button_menu_activated (CcZpupeSpecialPanel *self)
++{
++  refresh_rotate_button_state (self);
++  adw_navigation_view_push_by_tag (self->navigation_view, "rotation-button");
++}
++
++static void
 +on_ab_switching_activated (CcZpupeSpecialPanel *self)
 +{
 +  refresh_slot_status (self);
@@ -535,12 +545,14 @@ index 0000000..ab419df
 +
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, navigation_view);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, ab_switching_row);
++  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, rotation_button_menu_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, rotate_button_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, active_slot_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, switch_slot_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, switch_slot_button);
 +
 +  gtk_widget_class_bind_template_callback (widget_class, on_ab_switching_activated);
++  gtk_widget_class_bind_template_callback (widget_class, on_rotation_button_menu_activated);
 +  gtk_widget_class_bind_template_callback (widget_class, on_rotate_button_toggled);
 +  gtk_widget_class_bind_template_callback (widget_class, on_switch_slot_clicked);
 +}
@@ -574,10 +586,10 @@ index 0000000..a846cae
 +G_END_DECLS
 diff --git c/panels/zpupe-special/cc-zpupe-special-panel.ui w/panels/zpupe-special/cc-zpupe-special-panel.ui
 new file mode 100644
-index 0000000..f49c6b1
+index 0000000..bd1a424
 --- /dev/null
 +++ w/panels/zpupe-special/cc-zpupe-special-panel.ui
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,136 @@
 +<?xml version="1.0" encoding="UTF-8"?>
 +<interface>
 +  <template class="CcZpupeSpecialPanel" parent="CcPanel">
@@ -611,11 +623,17 @@ index 0000000..f49c6b1
 +                          </object>
 +                        </child>
 +                        <child>
-+                          <object class="AdwSwitchRow" id="rotate_button_row">
-+                            <property name="title">Rotation Suggestion Button</property>
-+                            <property name="subtitle">Show a bottom-left rotate button for 2s when auto-rotate is locked</property>
++                          <object class="AdwActionRow" id="rotation_button_menu_row">
++                            <property name="title">Rotation Button</property>
++                            <property name="subtitle">Disabled</property>
++                            <property name="activatable">True</property>
 +                            <property name="icon-name">object-rotate-right-symbolic</property>
-+                            <signal name="notify::active" handler="on_rotate_button_toggled" object="CcZpupeSpecialPanel" swapped="yes"/>
++                            <signal name="activated" handler="on_rotation_button_menu_activated" object="CcZpupeSpecialPanel" swapped="yes"/>
++                            <child type="suffix">
++                              <object class="GtkImage">
++                                <property name="icon-name">go-next-symbolic</property>
++                              </object>
++                            </child>
 +                          </object>
 +                        </child>
 +                      </object>
@@ -663,6 +681,37 @@ index 0000000..f49c6b1
 +                                </style>
 +                              </object>
 +                            </child>
++                          </object>
++                        </child>
++                      </object>
++                    </child>
++                  </object>
++                </property>
++              </object>
++            </property>
++          </object>
++        </child>
++        <child>
++          <object class="AdwNavigationPage">
++            <property name="tag">rotation-button</property>
++            <property name="title">Rotation Button</property>
++            <property name="child">
++              <object class="AdwToolbarView">
++                <child type="top">
++                  <object class="AdwHeaderBar"/>
++                </child>
++                <property name="content">
++                  <object class="AdwPreferencesPage">
++                    <child>
++                      <object class="AdwPreferencesGroup">
++                        <property name="title">Rotation Suggestion Button</property>
++                        <property name="description">When auto-rotate is locked, displays a floating rotate button in the bottom-left corner for 2 seconds after rotating the device. Tap it to apply the new screen orientation.</property>
++                        <child>
++                          <object class="AdwSwitchRow" id="rotate_button_row">
++                            <property name="title">Enable Rotation Button</property>
++                            <property name="subtitle">Show floating button when orientation is locked</property>
++                            <property name="icon-name">object-rotate-right-symbolic</property>
++                            <signal name="notify::active" handler="on_rotate_button_toggled" object="CcZpupeSpecialPanel" swapped="yes"/>
 +                          </object>
 +                        </child>
 +                      </object>

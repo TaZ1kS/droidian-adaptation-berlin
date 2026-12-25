@@ -3,10 +3,16 @@
 
 Shows a small circular rotate icon in the bottom-left corner for 2 seconds when
 auto-rotate is locked and the accelerometer reports a different orientation.
-Tapping the button applies the suggested transform via Mutter DisplayConfig.
+Tapping the button applies the suggested transform via wlr-randr.
 """
 import signal
+import subprocess
 import sys
+
+try:
+    import cairo
+except ImportError:
+    cairo = None
 
 import gi
 
@@ -19,10 +25,6 @@ SENSOR_BUS_NAME = "net.hadess.SensorProxy"
 SENSOR_OBJ_PATH = "/net/hadess/SensorProxy"
 SENSOR_IFACE = "net.hadess.SensorProxy"
 
-DISPLAY_BUS_NAME = "org.gnome.Mutter.DisplayConfig"
-DISPLAY_OBJ_PATH = "/org/gnome/Mutter/DisplayConfig"
-DISPLAY_IFACE = "org.gnome.Mutter.DisplayConfig"
-
 SCREENSAVER_BUS_NAME = "org.gnome.ScreenSaver"
 SCREENSAVER_OBJ_PATH = "/org/gnome/ScreenSaver"
 SCREENSAVER_IFACE = "org.gnome.ScreenSaver"
@@ -31,30 +33,33 @@ TOUCHSCREEN_SCHEMA = "org.gnome.settings-daemon.peripherals.touchscreen"
 ORIENT_LOCK_KEY = "orientation-lock"
 
 ORIENT_TO_TRANSFORM = {
-    "normal": 0,
-    "right-up": 1,
-    "bottom-up": 2,
-    "left-up": 3,
+    "normal": "normal",
+    "right-up": "90",
+    "bottom-up": "180",
+    "left-up": "270",
 }
 
 SHOW_DURATION_MS = 2000
 
 CSS = b"""
-window.zpupe-rotate-win,
-window.zpupe-rotate-win * {
-    background-color: transparent;
+window.background.zpupe-rotate-win,
+window.zpupe-rotate-win {
+    background: none;
+    background-color: rgba(0, 0, 0, 0);
+    box-shadow: none;
+    border: none;
 }
 button.zpupe-rotate-btn {
     min-width: 48px;
     min-height: 48px;
     padding: 0;
     margin: 0;
-    border-radius: 24px;
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    background-color: rgba(24, 24, 28, 0.86);
+    border-radius: 9999px;
+    border: 1.5px solid rgba(255, 255, 255, 0.28);
+    background-color: rgba(24, 24, 28, 0.88);
     background-image: none;
     color: #ffffff;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+    box-shadow: none;
 }
 button.zpupe-rotate-btn:hover,
 button.zpupe-rotate-btn:active {
@@ -62,6 +67,8 @@ button.zpupe-rotate-btn:active {
 }
 button.zpupe-rotate-btn image {
     color: #ffffff;
+    background: none;
+    background-color: transparent;
 }
 """
 
@@ -76,7 +83,7 @@ class ZpupeRotateButton:
         self.screen_locked = self._query_screen_locked()
         self.accel_claimed = False
         self.last_orientation = "undefined"
-        self.pending_transform: int | None = None
+        self.pending_transform: str | None = None
         self.hide_timer_id = 0
         self.subs_sys: list[int] = []
         self.subs_sess: list[int] = []
@@ -84,6 +91,15 @@ class ZpupeRotateButton:
         self._build_window()
         self._connect_signals()
         self._update_claim()
+
+    def _on_win_draw(self, _widget: Gtk.Widget, cr) -> bool:
+        if cairo is not None:
+            cr.save()
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.0)
+            cr.set_operator(cairo.OPERATOR_SOURCE)
+            cr.paint()
+            cr.restore()
+        return False
 
     def _build_window(self) -> None:
         provider = Gtk.CssProvider()
@@ -98,6 +114,7 @@ class ZpupeRotateButton:
         win.set_title("zPuPe Rotate")
         win.set_decorated(False)
         win.set_resizable(False)
+        win.set_border_width(0)
         win.set_skip_taskbar_hint(True)
         win.set_skip_pager_hint(True)
         win.set_app_paintable(True)
@@ -107,6 +124,8 @@ class ZpupeRotateButton:
             visual = screen.get_rgba_visual()
             if visual is not None:
                 win.set_visual(visual)
+
+        win.connect("draw", self._on_win_draw)
 
         GtkLayerShell.init_for_window(win)
         GtkLayerShell.set_layer(win, GtkLayerShell.Layer.OVERLAY)
@@ -148,17 +167,6 @@ class ZpupeRotateButton:
                 None,
                 Gio.DBusSignalFlags.NONE,
                 self._on_screensaver_changed,
-            )
-        )
-        self.subs_sess.append(
-            self.sess_bus.signal_subscribe(
-                DISPLAY_BUS_NAME,
-                DISPLAY_IFACE,
-                "MonitorsChanged",
-                DISPLAY_OBJ_PATH,
-                None,
-                Gio.DBusSignalFlags.NONE,
-                self._on_monitors_changed,
             )
         )
 
@@ -234,108 +242,82 @@ class ZpupeRotateButton:
         elif not want:
             self._hide_button()
 
-    def _get_display_state(self):
+    def _get_wlr_output_state(self) -> tuple[str, str] | None:
         try:
-            res = self.sess_bus.call_sync(
-                DISPLAY_BUS_NAME,
-                DISPLAY_OBJ_PATH,
-                DISPLAY_IFACE,
-                "GetCurrentState",
-                None,
-                None,
-                Gio.DBusCallFlags.NONE,
-                1500,
-                None,
+            proc = subprocess.run(
+                ["wlr-randr"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
             )
-            serial, monitors, logical_monitors, _props = res.unpack()
-        except GLib.Error as exc:
-            print(f"zpupe-rotate-button: GetCurrentState failed: {exc}", flush=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"zpupe-rotate-button: wlr-randr failed: {exc}", flush=True)
             return None
 
-        if not logical_monitors:
+        if proc.returncode != 0:
+            err = (proc.stderr or "").strip()
+            print(f"zpupe-rotate-button: wlr-randr exited {proc.returncode}: {err}", flush=True)
             return None
 
-        builtin_connector = None
-        builtin_mode = None
-        first_connector = None
-        first_mode = None
+        outputs: list[tuple[str, bool, str]] = []
+        cur_name: str | None = None
+        cur_enabled = False
+        cur_transform = "normal"
 
-        for mon in monitors:
-            (connector, _vendor, _product, _serial_s), modes, mprops = mon
-            current_mode = None
-            for mode in modes:
-                mode_id = mode[0]
-                mode_props = mode[6] if len(mode) > 6 else {}
-                if mode_props.get("is-current"):
-                    current_mode = mode_id
-                    break
-            if current_mode is None and modes:
-                current_mode = modes[0][0]
-            if first_connector is None:
-                first_connector, first_mode = connector, current_mode
-            if mprops.get("is-builtin"):
-                builtin_connector, builtin_mode = connector, current_mode
-                break
+        for line in proc.stdout.splitlines():
+            if not line:
+                continue
+            if not line[0].isspace():
+                if cur_name is not None:
+                    outputs.append((cur_name, cur_enabled, cur_transform))
+                cur_name = line.split()[0]
+                cur_enabled = False
+                cur_transform = "normal"
+            elif cur_name is not None:
+                stripped = line.strip()
+                if stripped.startswith("Enabled:"):
+                    cur_enabled = stripped.split(":", 1)[1].strip().lower() == "yes"
+                elif stripped.startswith("Transform:"):
+                    cur_transform = stripped.split(":", 1)[1].strip().lower()
 
-        connector = builtin_connector or first_connector
-        mode_id = builtin_mode or first_mode
-        if not connector or not mode_id:
-            return None
+        if cur_name is not None:
+            outputs.append((cur_name, cur_enabled, cur_transform))
 
-        target_lm = None
-        for lm in logical_monitors:
-            lx, ly, scale, transform, primary, lm_mons, _lm_props = lm
-            for lm_c, _lm_v, _lm_p, _lm_s in lm_mons:
-                if lm_c == connector:
-                    target_lm = (lx, ly, scale, transform, primary)
-                    break
-            if target_lm is not None:
-                break
+        for name, enabled, transform in outputs:
+            if name == "HWCOMPOSER-1" and enabled:
+                return (name, transform)
+        for name, enabled, transform in outputs:
+            if enabled:
+                return (name, transform)
+        return None
 
-        if target_lm is None:
-            lx, ly, scale, transform, primary, _lm_mons, _lm_props = logical_monitors[0]
-            target_lm = (lx, ly, scale, transform, primary)
-
-        return (serial, connector, mode_id, *target_lm)
-
-    def _apply_transform(self, transform: int) -> None:
-        state = self._get_display_state()
+    def _apply_transform(self, transform: str) -> None:
+        state = self._get_wlr_output_state()
         if state is None:
             return
-        serial, connector, mode_id, lx, ly, scale, _cur_tf, _primary = state
-        params = GLib.Variant(
-            "(uua(iiduba(ssa{sv}))a{sv})",
-            (
-                int(serial),
-                1,
-                [
-                    (
-                        int(lx),
-                        int(ly),
-                        float(scale),
-                        int(transform),
-                        True,
-                        [(str(connector), str(mode_id), {})],
-                    )
-                ],
-                {},
-            ),
-        )
+        output_name, _cur_tf = state
         try:
-            self.sess_bus.call_sync(
-                DISPLAY_BUS_NAME,
-                DISPLAY_OBJ_PATH,
-                DISPLAY_IFACE,
-                "ApplyMonitorsConfig",
-                params,
-                None,
-                Gio.DBusCallFlags.NONE,
-                2000,
-                None,
+            proc = subprocess.run(
+                ["wlr-randr", "--output", output_name, "--transform", transform],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
             )
-            print(f"zpupe-rotate-button: applied transform={transform}", flush=True)
-        except GLib.Error as exc:
-            print(f"zpupe-rotate-button: ApplyMonitorsConfig failed: {exc}", flush=True)
+            if proc.returncode == 0:
+                print(
+                    f"zpupe-rotate-button: wlr-randr {output_name} -> transform={transform}",
+                    flush=True,
+                )
+            else:
+                err = (proc.stderr or proc.stdout or "").strip()
+                print(
+                    f"zpupe-rotate-button: wlr-randr set failed ({proc.returncode}): {err}",
+                    flush=True,
+                )
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"zpupe-rotate-button: wlr-randr apply error: {exc}", flush=True)
 
     def _cancel_hide_timer(self) -> None:
         if self.hide_timer_id:
@@ -349,7 +331,7 @@ class ZpupeRotateButton:
             self.win.hide()
         return False
 
-    def _show_button(self, target_transform: int) -> None:
+    def _show_button(self, target_transform: str) -> None:
         self.pending_transform = target_transform
         self._cancel_hide_timer()
         if not self.win.get_visible():
@@ -362,10 +344,10 @@ class ZpupeRotateButton:
         target = ORIENT_TO_TRANSFORM.get(orient)
         if target is None:
             return
-        state = self._get_display_state()
+        state = self._get_wlr_output_state()
         if state is None:
             return
-        _serial, _conn, _mode, _lx, _ly, _scale, cur_tf, _primary = state
+        _name, cur_tf = state
         if target == cur_tf:
             self._hide_button()
             return
@@ -387,15 +369,6 @@ class ZpupeRotateButton:
     ) -> None:
         self.screen_locked = bool(params.unpack()[0])
         self._update_claim()
-
-    def _on_monitors_changed(
-        self, _conn, _sender, _path, _iface, _signal, _params: GLib.Variant
-    ) -> None:
-        if self.pending_transform is None or not self.win.get_visible():
-            return
-        state = self._get_display_state()
-        if state is not None and state[6] == self.pending_transform:
-            self._hide_button()
 
     def _on_sensor_props_changed(
         self, _conn, _sender, _path, _iface, _signal, params: GLib.Variant
@@ -442,7 +415,7 @@ def main() -> int:
 
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, _on_signal)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, _on_signal)
-    print("zpupe-rotate-button: started", flush=True)
+    print(f"zpupe-rotate-button: started (cairo={'yes' if cairo else 'no'})", flush=True)
     try:
         Gtk.main()
     finally:
