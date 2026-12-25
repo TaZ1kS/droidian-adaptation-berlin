@@ -1,0 +1,13 @@
+[Unit]
+Description=Prepare loop and fuse device nodes for Waydroid
+DefaultDependencies=no
+After=local-fs.target
+Before=waydroid-container.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/berlin-waydroid-prep.sh
+
+[Install]
+WantedBy=multi-user.target

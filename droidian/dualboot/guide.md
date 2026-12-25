@@ -275,6 +275,23 @@
   - `/etc/systemd/system/berlin-audio-persist.service.d/99-berlin-restart.conf`: `Restart=always`, `RestartSec=2`.
 - **Перевірено:** `berlin-audio-persist.service` `active`, `Restart=always`, `RestartUSec=2s`, `sink.primary_output` присутній (`IDLE`).
 
+### Waydroid (Android 13 + апаратне прискорення Adreno 642L) (`waydroid-fix/`)
+- **Пакети:** `waydroid` (`1.5.4`), `waydroid-system` (`13.0.0+lineage20250809`), `waydroid-vendor-33` (`13.0.0+lineage20250809`), `waydroid-sensors`, `python3-gbinder` (образи у `/usr/share/waydroid-extra/images/`).
+- **Підготовка вузлів і фільтр `/vendor` (`berlin-waydroid-prep.sh` + `berlin-waydroid-prep.service`):**
+  - Оскільки `/dev` — звичайний `tmpfs`, створює `/dev/loop-control`, вільні `/dev/loop2..7`, `loop12..15` (не чіпаючи `loop0`, `loop1`, `loop8..11`), `/dev/fuse`.
+  - Алокує окремі `binderfs`-вузли `/dev/binderfs/anbox-{binder,hwbinder,vndbinder}` (`0666`, symlink `/dev/anbox-*`), щоб не перетинатися з Halium `lxc@android`.
+  - **Фільтрація Android 17 `/vendor` для `HALIUM_13`:** хостовий `/vendor` (Android 17 / API 36) містить `132` (`lib64`) і `85` (`lib`) перекритих VNDK v33 / `/system` бібліотек, що спричиняло дублювання `libhidlbase.so` у linker-namespace, `isHostHwBinder`/`libapexsupport.so` помилки та краші `memtrack`/`keymaster`. `berlin-waydroid-prep.sh` монтує RAM-backed `overlayfs` у `/run/berlin-waydroid-vendor` (`lowerdir=/vendor`, whiteout списки `/etc/berlin-waydroid/vndk-whiteout-{lib64,lib}.list`, залишаючи хостовий `libc++.so`, потрібний для `_ZNSt3__122__libcpp_verbose_abortEPKcz` у `mapper@4.0-impl-qti-display.so`).
+  - `berlin-waydroid-container.py` + drop-in `/etc/systemd/system/waydroid-container.service.d/90-berlin-vendor-filter.conf` перенаправляють `vendor_extra` у `/run/berlin-waydroid-vendor`.
+- **Мережа (`usr/local/share/berlin-waydroid/waydroid-net.sh`, встановлюється через `dpkg-divert`):** обгортка над `/usr/lib/waydroid/data/scripts/waydroid-net.sh.distrib`, яка додає `|| true` до правила `-j CHECKSUM --checksum-fill` (у ядрі `5.4` вимкнено `CONFIG_NETFILTER_XT_TARGET_CHECKSUM`).
+- **Сумісність `init` (`graphics-init.rc`):** `/var/lib/waydroid/overlay/graphics-init.rc` імпортує стандартні `/system/etc/init/hw/init.rc` та теки `init`, бо ядро передає `androidboot.init_rc=/graphics-init.rc` (для Halium `lxc@android`).
+- **Обхід `/droidian/root/` у `zygote64` (`usr/local/src/berlin-waydroid/berlin-readlink-fix.c` + `init.zygote64_32.rc`):** після `unshare(CLONE_NEWNS)` у `zygote64` `d_path()` повертає `/droidian/root/...` для відкритих раніше fd, через що `FileDescriptorTable` вбивав `system_server`. Zero-dependency `-nostdlib` `LD_PRELOAD` бібліотека `/var/lib/waydroid/overlay/system/lib64/libberlin_readlink_fix.so` (`readlink`/`readlinkat`/`__readlink_chk`/`__readlinkat_chk`) обрізає провідний `/droidian/root`.
+- **Перевірено на телефоні (`HALIUM_13`):**
+  - `waydroid status`: `Session: RUNNING`, `Container: RUNNING`, `Vendor type: HALIUM_13`, `sys.boot_completed=1`.
+  - `dumpsys SurfaceFlinger`: **`GLES: Qualcomm, Adreno (TM) 642L, OpenGL ES 3.2 V@0530.54`**.
+  - `surfaceflinger`, `composer@2.1`, `configstore@1.1`, `keymaster@4.0`, `gatekeeper@1.0`, `audio.service`, `audioserver`, `zygote64`, `system_server`, `com.android.systemui`, `com.android.launcher3` працюють; `ping` до зовнішнього хосту — `0% loss`.
+  - Halium `lxc@android` (`RUNNING`), усі сервіси хосту (`active`), `sink.primary_output`, захист EFS `sdd/sdd14/sde12..14/sde2` (`ro=1 stat=0/0`), `sdf14` (`0/0`).
+- **Відомі дрібниці:** фоновий `com.android.nfc` перезапускається через відсутній NFC HAL; 32-бітний `zygote` (secondary) один раз логує `trace_marker` (64-бітний `zygote64` і всі 64-бітні додатки працюють чисто).
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
