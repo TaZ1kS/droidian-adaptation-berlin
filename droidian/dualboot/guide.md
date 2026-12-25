@@ -214,6 +214,14 @@
 - Залежності: `libgtk-layer-shell0`, `gir1.2-gtklayershell-0.1`, `python3-gi-cairo`, `wlr-randr`.
 - У `zpupe-gnome-control-center.patch` додано окремий підрозділ **`zPuPe special` → `Rotation Button`** (`AdwNavigationPage`, як `A/B Switching`) із описом і перемикачем **`Enable Rotation Button`** (`AdwSwitchRow`), який керує `systemctl --user enable/disable --now zpupe-rotate-button.service`. `gnome-control-center` перезібрано на телефоні з рідними прапорцями Droidian (`-Ddroidian=true -Dprivileged_group=sudo -Dlocation-services=enabled`).
 
+### Датчик наближення (`berlin-sensors-proxy.py`)
+У `berlin-sensors-proxy.py` додано підтримку датчика наближення (`proximity`, QMI `svc=400`, `SNS_MSG_ON_CHANGE_CONFIG=514`, подія `SNS_MSG_PROXIMITY_EVENT=769`) на незалежному `AF_QIPCRTR` сокеті:
+- `_resolve_suid` шукає `proximity` разом із `ambient_light` і `accel`.
+- `_extract_proximity_events` розбирає `msg_id=769` (поле `1`, varint: `1` = `near`, `0`/відсутнє = `far`).
+- Потік запускається лише за наявності активних клієнтів `ClaimProximity()` (очищення через `ReleaseProximity()` та `NameOwnerChanged`). При зупинці потоку `ProximityNear` скидається у `false`, щоб клієнти не залипали у стані `near`.
+- Експортуються властивості `HasProximity` (`true`) та `ProximityNear` (`false`/`true`), які напряму використовує `phosh` (`PhoshProximity`) під час дзвінків.
+- Перевірено на телефоні: `berlin-sensors-proxy` `active`, `HasProximity=true`, `ProximityNear=false`, `ClaimProximity()`/`ReleaseProximity()` і автоочищення при виході клієнта працюють без помилок, EFS `ro=1 w=0 sec=0`.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту

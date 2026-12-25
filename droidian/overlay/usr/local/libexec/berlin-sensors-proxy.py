@@ -3,8 +3,8 @@
 
 Used on Motorola Edge 20 (berlin, SM7325) where Motorola's stock sensors HAL is AIDL
 (incompatible with HIDL-only sensorfwd), while ADSP SSC exposes calibrated stk3a5x
-ambient_light (lux) and accel (x, y, z) directly over AF_QIPCRTR / QMI svc=400 once
-sscrpcd is running.
+ambient_light (lux), accel (x, y, z), and proximity (near/far) directly over
+AF_QIPCRTR / QMI svc=400 once sscrpcd is running.
 """
 import math
 import signal
@@ -30,7 +30,9 @@ SNS_MSG_SUID_REQ = 512
 SNS_MSG_SUID_EVENT = 768
 SNS_MSG_STD_SENSOR_CONFIG = 513
 SNS_MSG_ON_CHANGE_CONFIG = 514
+SNS_MSG_PROXIMITY_EVENT = 769
 SNS_MSG_STD_SENSOR_EVENT = 1025
+SNS_PROXIMITY_EVENT_TYPE_NEAR = 1
 SNS_PROC_APSS = 1
 
 ACCEL_SAMPLE_RATE_HZ = 5.0
@@ -234,6 +236,37 @@ def _extract_als_samples(qmi_data: bytes) -> list[float]:
     return [vec[0] for vec in _extract_sensor_vectors(qmi_data) if vec]
 
 
+def _extract_proximity_events(qmi_data: bytes) -> list[bool]:
+    if len(qmi_data) < 7:
+        return []
+    _ctrl, _tx, mid, _mlen = struct.unpack_from("<BHHH", qmi_data, 0)
+    if mid != QMI_SNS_CLIENT_IND:
+        return []
+    tlvs = _parse_tlvs(qmi_data)
+    if 2 not in tlvs:
+        return []
+    raw = _unpack_ind_payload(tlvs[2])
+    events: list[bool] = []
+    for fn, wt, ev in _parse_pb(raw):
+        if fn != 2 or wt != 2:
+            continue
+        eid = None
+        ep = b""
+        for efn, ewt, ee in _parse_pb(ev):
+            if efn == 1:
+                eid = struct.unpack("<I", ee)[0] if ewt == 5 else ee
+            elif efn == 3 and ewt == 2:
+                ep = ee
+        if eid != SNS_MSG_PROXIMITY_EVENT or not ep:
+            continue
+        ev_type = 0
+        for pfn, pwt, pv in _parse_pb(ep):
+            if pfn == 1 and pwt == 0:
+                ev_type = int(pv)
+        events.append(bool(ev_type == SNS_PROXIMITY_EVENT_TYPE_NEAR))
+    return events
+
+
 def _calc_orientation(x: float, y: float, z: float, current: str) -> str:
     horiz = math.hypot(x, y)
     if horiz < 4.5 or (horiz < 5.5 and abs(z) > 7.5):
@@ -277,6 +310,13 @@ class BerlinSensorsProxy:
         self.last_accel_eval_ts = 0.0
         self.pending_orient: str | None = None
         self.pending_orient_since = 0.0
+
+        self.prox_suid: tuple[int, int] | None = None
+        self.has_prox = False
+        self.prox_near = False
+        self.prox_claimers: set[str] = set()
+        self.prox_sock: socket.socket | None = None
+        self.prox_watch_id = 0
 
         self.tx_id = 1
         self.retry_timer_id = 0
@@ -605,6 +645,79 @@ class BerlinSensorsProxy:
             self.accel_sock = None
             print("berlin-sensors-proxy: accel stream stopped", flush=True)
 
+    def _handle_prox(self, near: bool) -> None:
+        if near == self.prox_near:
+            return
+        self.prox_near = near
+        print(f"berlin-sensors-proxy: proximity={'near' if near else 'far'}", flush=True)
+        self._emit_props({"ProximityNear": GLib.Variant("b", self.prox_near)})
+
+    def _on_prox_readable(self, _fd: int, _cond: int) -> bool:
+        if not self.prox_sock:
+            return False
+        try:
+            data, _ = self.prox_sock.recvfrom(65536)
+        except BlockingIOError:
+            return True
+        except OSError as exc:
+            print(f"berlin-sensors-proxy: prox stream error: {exc}; restarting", flush=True)
+            self._stop_prox_stream()
+            self.prox_suid = None
+            self.has_prox = False
+            self._emit_props({"HasProximity": GLib.Variant("b", False)})
+            self._schedule_retry()
+            return False
+        events = _extract_proximity_events(data)
+        if events:
+            self._handle_prox(events[-1])
+        return True
+
+    def _start_prox_stream(self) -> None:
+        if self.prox_sock is not None:
+            return
+        if not self.svc_addr or not self.prox_suid:
+            self._schedule_retry()
+            return
+        try:
+            s = socket.socket(AF_QIPCRTR, socket.SOCK_DGRAM)
+            s.setblocking(False)
+            susp = _pb_varint(1, SNS_PROC_APSS) + _pb_varint(2, 0)
+            req = (
+                _pb_bytes(1, _encode_suid(*self.prox_suid))
+                + _pb_fixed32(2, SNS_MSG_ON_CHANGE_CONFIG)
+                + _pb_bytes(3, susp)
+                + _pb_bytes(4, _pb_bytes(2, b""))
+            )
+            self.tx_id += 1
+            _qmi_send_client_req(s, self.svc_addr, self.tx_id, req)
+            self.prox_sock = s
+            self.prox_watch_id = GLib.io_add_watch(
+                s.fileno(), GLib.IO_IN, self._on_prox_readable
+            )
+            print(
+                f"berlin-sensors-proxy: prox stream started (claimers={len(self.prox_claimers)})",
+                flush=True,
+            )
+        except OSError as exc:
+            print(f"berlin-sensors-proxy: failed to start prox stream: {exc}", flush=True)
+            self._stop_prox_stream()
+            self._schedule_retry()
+
+    def _stop_prox_stream(self) -> None:
+        if self.prox_watch_id:
+            GLib.source_remove(self.prox_watch_id)
+            self.prox_watch_id = 0
+        if self.prox_sock is not None:
+            try:
+                self.prox_sock.close()
+            except OSError:
+                pass
+            self.prox_sock = None
+            print("berlin-sensors-proxy: prox stream stopped", flush=True)
+        if self.prox_near:
+            self.prox_near = False
+            self._emit_props({"ProximityNear": GLib.Variant("b", False)})
+
     def _retry_tick(self) -> bool:
         self.retry_timer_id = 0
         if not self.svc_addr:
@@ -628,6 +741,12 @@ class BerlinSensorsProxy:
                 self.accel_suid = accel
                 self.has_accel = True
                 changed["HasAccelerometer"] = GLib.Variant("b", True)
+        if not self.prox_suid:
+            prox = self._resolve_suid(self.svc_addr, "proximity")
+            if prox:
+                self.prox_suid = prox
+                self.has_prox = True
+                changed["HasProximity"] = GLib.Variant("b", True)
 
         if changed:
             self._emit_props(changed)
@@ -642,8 +761,10 @@ class BerlinSensorsProxy:
                 self._start_accel_stream()
             else:
                 self._prime_initial_accel()
+        if self.prox_suid and self.prox_claimers:
+            self._start_prox_stream()
 
-        if self.als_suid and self.accel_suid:
+        if self.als_suid and self.accel_suid and self.prox_suid:
             return False
         self.retry_timer_id = GLib.timeout_add_seconds(2, self._retry_tick)
         return False
@@ -678,6 +799,14 @@ class BerlinSensorsProxy:
             )
             if not self.accel_claimers:
                 self._stop_accel_stream()
+        if not new_owner and name in self.prox_claimers:
+            self.prox_claimers.discard(name)
+            print(
+                f"berlin-sensors-proxy: prox claimer exited, remaining={len(self.prox_claimers)}",
+                flush=True,
+            )
+            if not self.prox_claimers:
+                self._stop_prox_stream()
 
     def _on_method_call(
         self,
@@ -723,9 +852,24 @@ class BerlinSensorsProxy:
             if not self.accel_claimers:
                 self._stop_accel_stream()
             invocation.return_value(None)
+        elif method == "ClaimProximity":
+            self.prox_claimers.add(sender)
+            print(
+                f"berlin-sensors-proxy: ClaimProximity by {sender} (count={len(self.prox_claimers)})",
+                flush=True,
+            )
+            self._start_prox_stream()
+            invocation.return_value(None)
+        elif method == "ReleaseProximity":
+            self.prox_claimers.discard(sender)
+            print(
+                f"berlin-sensors-proxy: ReleaseProximity by {sender} (count={len(self.prox_claimers)})",
+                flush=True,
+            )
+            if not self.prox_claimers:
+                self._stop_prox_stream()
+            invocation.return_value(None)
         elif method in (
-            "ClaimProximity",
-            "ReleaseProximity",
             "ClaimCompass",
             "ReleaseCompass",
         ):
@@ -754,7 +898,11 @@ class BerlinSensorsProxy:
             return GLib.Variant("b", self.has_accel)
         if prop == "AccelerometerOrientation":
             return GLib.Variant("s", self.orientation)
-        if prop in ("HasProximity", "ProximityNear", "HasCompass"):
+        if prop == "HasProximity":
+            return GLib.Variant("b", self.has_prox)
+        if prop == "ProximityNear":
+            return GLib.Variant("b", self.prox_near)
+        if prop == "HasCompass":
             return GLib.Variant("b", False)
         if prop == "CompassHeading":
             return GLib.Variant("d", 0.0)
@@ -787,6 +935,7 @@ class BerlinSensorsProxy:
         print(f"berlin-sensors-proxy: lost {name}", flush=True)
         self._stop_stream()
         self._stop_accel_stream()
+        self._stop_prox_stream()
         self.loop.quit()
 
     def run(self) -> int:
@@ -805,6 +954,7 @@ class BerlinSensorsProxy:
         finally:
             self._stop_stream()
             self._stop_accel_stream()
+            self._stop_prox_stream()
             if self.retry_timer_id:
                 GLib.source_remove(self.retry_timer_id)
             if self.name_watch_id and self.conn:
