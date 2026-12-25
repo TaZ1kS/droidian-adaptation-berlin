@@ -334,6 +334,14 @@
     - Стрес-тест (видалення стороннього BLE посеред 6-секундного запису + відтворення `440 Гц`): `Active Profile: headset_head_unit` та `headset-input: available` не скинулись, **`STRESS_PCM bytes=95856 (5.99 с) nonzero=11511 peak=2257 rms=112.3`**, `tx_bytes=112800, rx_bytes=112896`, чисте повернення на `a2dp_sink`, обидва мікшери `off,off`, EFS `ro=1 w=0 sec=0`.
   - **Автоповернення `a2dp_sink` при перемиканні мікрофона на вбудований (`A2DPAutoRestore`):** вибір вбудованого мікрофона в Налаштуваннях змінював лише `Default Source` на `source.primary_input`, залишаючи `bluez_card` у `headset_head_unit` (`8 кГц` моно). Додано легкий event-driven потік (`pactl subscribe`, `Event 'change' on server`, затримка `0.3 с`, захист активних профілів дзвінка `voicecall`/`communication` та активного запису `source-output`), який автоматично перемикає `bluez_card` назад на `a2dp_sink`. Перевірено наживо: перемикання на BT-мік тримає `headset_head_unit`, повернення на `source.primary_input` автоматично повертає `Active Profile: a2dp_sink`, `Default Sink: bluez_sink.<MAC>.a2dp_sink`, обидва мікшери `off,off`, `headset-input` лишається доступним.
 
+### Ізоляція Gatekeeper RPMB (`uid=0` → `32011`)
+- **Проблема:** Slot A (Android) та Slot B (Droidian) ділять апаратний RPMB. Коли `droidian-fpd` реєстрував відбиток у Droidian, він викликав `Gatekeeper::enroll(uid=0)` і перезаписував апаратний запис Gatekeeper для `uid=0` в RPMB — після цього Android відхиляв правильний PIN (`KeymasterUtils: rsp_header->status: -38`).
+- **Рішення:** у `droidian/overlay/usr/local/src/berlin-qsee-stubs/gk_handle_fix.c` (`libberlin_gk_fix.so`, zero-dependency `-nostdlib`, `NEEDED: NONE`) перехоплено всі 8 методів `GatekeeperHalDevice`:
+  - `enroll`, `verify`, `delete_user`, `enroll_legacy`, `verify_legacy`, `delete_user_legacy` перемаплюють `uid < 1000` → `32011U` (`DROIDIAN_GK_UID`);
+  - `delete_all_users` і `delete_all_users_legacy` перенаправляються на `delete_user(32011)` / `delete_user_legacy(32011)`, щоб слот Android `uid=0` ніколи не можна було затерти.
+  - Збережено кешування handle для обходу `rc == -30` у `libbiometry_fp_api.so` (під перемапленим `muid`).
+- **Перевірено на телефоні:** `berlin-fingerprint` та `droidian-fpd` — `active`, `libberlin_gk_fix.so` завантажено в `android.hardware.gatekeeper@1.0-service-qti`, `IGatekeeper/default` та `IBiometricsFingerprint/default` доступні через `binder-wait`, EFS `sdd/sdd14/sde12..14/sde2` (`ro=1 w=0 sec=0`), `sdf14` (`ro=0 w=0 sec=0`).
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
