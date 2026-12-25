@@ -8,6 +8,7 @@ Tapping the button applies the suggested transform via wlr-randr.
 import signal
 import subprocess
 import sys
+import time
 
 try:
     import cairo
@@ -59,6 +60,8 @@ PHYSICAL_BOTTOM_LEFT_ANCHORS = {
 }
 
 SHOW_DURATION_MS = 2000
+FADE_DURATION_S = 0.25
+FADE_TICK_MS = 16
 
 CSS = b"""
 window.background.zpupe-rotate-win,
@@ -103,7 +106,14 @@ class ZpupeRotateButton:
         self.accel_claimed = False
         self.last_orientation = "undefined"
         self.pending_transform: str | None = None
+        self.last_cur_transform: str | None = None
         self.hide_timer_id = 0
+        self.fade_timer_id = 0
+        self.alpha = 0.0
+        self.fade_start_alpha = 0.0
+        self.fade_target_alpha = 0.0
+        self.fade_start_ts = 0.0
+        self.fade_hide_on_done = False
         self.subs_sys: list[int] = []
         self.subs_sess: list[int] = []
 
@@ -343,11 +353,55 @@ class ZpupeRotateButton:
             GLib.source_remove(self.hide_timer_id)
             self.hide_timer_id = 0
 
+    def _cancel_fade(self) -> None:
+        if self.fade_timer_id:
+            GLib.source_remove(self.fade_timer_id)
+            self.fade_timer_id = 0
+
+    def _on_fade_tick(self) -> bool:
+        elapsed = time.monotonic() - self.fade_start_ts
+        t = min(1.0, max(0.0, elapsed / FADE_DURATION_S))
+        s = t * t * (3.0 - 2.0 * t)
+        self.alpha = self.fade_start_alpha + (self.fade_target_alpha - self.fade_start_alpha) * s
+        self.btn.set_opacity(self.alpha)
+        if t >= 1.0:
+            self.alpha = self.fade_target_alpha
+            self.btn.set_opacity(self.alpha)
+            self.fade_timer_id = 0
+            if self.fade_hide_on_done:
+                self.pending_transform = None
+                if self.win.get_visible():
+                    self.win.hide()
+            return False
+        return True
+
+    def _start_fade(self, target_alpha: float, hide_on_done: bool = False) -> None:
+        self._cancel_fade()
+        self.fade_start_alpha = self.alpha
+        self.fade_target_alpha = target_alpha
+        self.fade_start_ts = time.monotonic()
+        self.fade_hide_on_done = hide_on_done
+        self.fade_timer_id = GLib.timeout_add(FADE_TICK_MS, self._on_fade_tick)
+
     def _hide_button(self) -> bool:
         self._cancel_hide_timer()
+        self._cancel_fade()
+        self.alpha = 0.0
+        self.btn.set_opacity(0.0)
         self.pending_transform = None
         if self.win.get_visible():
             self.win.hide()
+        return False
+
+    def _fade_out_button(self) -> bool:
+        self._cancel_hide_timer()
+        if self.win.get_visible():
+            self._start_fade(0.0, hide_on_done=True)
+        else:
+            self._cancel_fade()
+            self.alpha = 0.0
+            self.btn.set_opacity(0.0)
+            self.pending_transform = None
         return False
 
     def _set_physical_bottom_left_anchor(self, cur_transform: str) -> None:
@@ -367,11 +421,17 @@ class ZpupeRotateButton:
     def _show_button(self, target_transform: str, cur_transform: str) -> None:
         self.pending_transform = target_transform
         self._cancel_hide_timer()
-        if self.win.get_visible():
+        self._cancel_fade()
+        if self.win.get_visible() and cur_transform != self.last_cur_transform:
             self.win.hide()
         self._set_physical_bottom_left_anchor(cur_transform)
-        self.win.show()
-        self.hide_timer_id = GLib.timeout_add(SHOW_DURATION_MS, self._hide_button)
+        self.last_cur_transform = cur_transform
+        if not self.win.get_visible():
+            self.alpha = 0.0
+            self.btn.set_opacity(0.0)
+            self.win.show()
+        self._start_fade(1.0, hide_on_done=False)
+        self.hide_timer_id = GLib.timeout_add(SHOW_DURATION_MS, self._fade_out_button)
 
     def _consider_orientation(self, orient: str) -> None:
         if not self.orientation_locked or self.screen_locked:
@@ -384,7 +444,7 @@ class ZpupeRotateButton:
             return
         _name, cur_tf = state
         if target == cur_tf:
-            self._hide_button()
+            self._fade_out_button()
             return
         self._show_button(target, cur_tf)
 
