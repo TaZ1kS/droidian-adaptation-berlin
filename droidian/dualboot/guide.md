@@ -268,6 +268,13 @@
   - Перехоплює `g_action_map_add_action_entries` лише в процесі `/usr/libexec/phosh` (і видаляє себе з `LD_PRELOAD`, щоб дочірні процеси її не успадковували): для дії `screenshot` у меню живлення спочатку одразу закриває меню через `power.toggle-menu`, а через `400 мс` викликає оригінальний обробник скріншота.
 - **Підтверджено користувачем:** обидва способи скріншота (`Vol- + Power` та меню живлення без самого меню на знімку) працюють ідеально.
 
+### Заборона автозавершення PulseAudio за idle-таймаутом (`audio-no-exit-idle/`)
+- **Проблема:** при перезапуску `phosh` усі клієнти на кілька секунд відключались, через що PulseAudio завершувався з кодом `0` за дефолтним `exit-idle-time = 20`, а `berlin-audio-persist.service` не мав `Restart=` і не піднімався назад.
+- **Фікс:**
+  - `/etc/pulse/daemon.conf.d/99-berlin-no-exit-idle.conf`: `exit-idle-time = -1` (підтверджено через `pulseaudio --dump-conf`).
+  - `/etc/systemd/system/berlin-audio-persist.service.d/99-berlin-restart.conf`: `Restart=always`, `RestartSec=2`.
+- **Перевірено:** `berlin-audio-persist.service` `active`, `Restart=always`, `RestartUSec=2s`, `sink.primary_output` присутній (`IDLE`).
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
