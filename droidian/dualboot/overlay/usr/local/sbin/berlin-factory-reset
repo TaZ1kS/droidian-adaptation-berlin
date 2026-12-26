@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""Early-boot factory reset helper for Droidian on Motorola Edge 20 (berlin)."""
+
+import argparse
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+import tempfile
+
+STATE_DIR = "/var/lib/berlin-factory-reset"
+PENDING_PATH = os.path.join(STATE_DIR, "pending")
+PRESERVE_DIR = os.path.join(STATE_DIR, "preserve")
+
+TARGET_USER = "droidian"
+TARGET_HOME = "/home/droidian"
+DEFAULT_PIN = "1234"
+SKEL_DIR = "/etc/skel"
+
+XDG_DIRS = [
+    "Desktop",
+    "Documents",
+    "Downloads",
+    "Music",
+    "Pictures",
+    "Public",
+    "Templates",
+    "Videos",
+]
+
+WAYDROID_DATA_REL = ".local/share/waydroid"
+APPS_REL = ".local/share/applications"
+AUTO_FREEZE_UNIT = "/etc/systemd/user/berlin-waydroid-autofreeze.service"
+AUTO_FREEZE_WANTS_REL = ".config/systemd/user/graphical-session.target.wants/berlin-waydroid-autofreeze.service"
+
+NM_CONNECTIONS_DIR = "/etc/NetworkManager/system-connections"
+BLUETOOTH_DIR = "/var/lib/bluetooth"
+ACCOUNTS_USER_FILE = f"/var/lib/AccountsService/users/{TARGET_USER}"
+ACCOUNTS_ICON_FILE = f"/var/lib/AccountsService/icons/{TARGET_USER}"
+
+
+def log(msg: str) -> None:
+    print(f"berlin-factory-reset: {msg}", flush=True)
+
+
+def require_root() -> None:
+    if os.geteuid() != 0:
+        raise PermissionError("This operation requires root privileges.")
+
+
+def ensure_dir(path: str, mode: int, uid: int = 0, gid: int = 0) -> None:
+    os.makedirs(path, exist_ok=True)
+    os.chmod(path, mode)
+    os.chown(path, uid, gid)
+
+
+def write_pending(wipe_waydroid: bool) -> None:
+    ensure_dir(STATE_DIR, 0o700, 0, 0)
+    payload = json.dumps(
+        {"wipe_waydroid": bool(wipe_waydroid), "version": 1},
+        sort_keys=True,
+    ) + "\n"
+    fd, tmp_path = tempfile.mkstemp(prefix=".pending-", dir=STATE_DIR)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, PENDING_PATH)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+    os.sync()
+
+
+def read_pending() -> dict:
+    with open(PENDING_PATH, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict):
+        raise ValueError("Invalid pending marker format.")
+    return {
+        "wipe_waydroid": bool(data.get("wipe_waydroid", False)),
+        "version": int(data.get("version", 1)),
+    }
+
+
+def remove_entry(path: str) -> None:
+    if os.path.islink(path) or os.path.isfile(path):
+        os.unlink(path)
+    elif os.path.isdir(path):
+        shutil.rmtree(path)
+
+
+def clear_directory(path: str, dry_run: bool) -> int:
+    if not os.path.isdir(path):
+        return 0
+    count = 0
+    for name in sorted(os.listdir(path)):
+        entry = os.path.join(path, name)
+        count += 1
+        if dry_run:
+            log(f"[dry-run] would remove {entry}")
+        else:
+            remove_entry(entry)
+    return count
+
+
+def copy_skel(skel_dir: str, dest_home: str, dry_run: bool) -> None:
+    if not os.path.isdir(skel_dir):
+        log(f"warning: skeleton directory {skel_dir} not found")
+        return
+    for name in sorted(os.listdir(skel_dir)):
+        src = os.path.join(skel_dir, name)
+        dst = os.path.join(dest_home, name)
+        if dry_run:
+            log(f"[dry-run] would copy {src} -> {dst}")
+            continue
+        if os.path.islink(src):
+            os.symlink(os.readlink(src), dst)
+        elif os.path.isdir(src):
+            shutil.copytree(src, dst, symlinks=True)
+        else:
+            shutil.copy2(src, dst)
+
+
+def chown_recursive(path: str, uid: int, gid: int) -> None:
+    os.lchown(path, uid, gid)
+    for root, dirs, files in os.walk(path, followlinks=False):
+        for name in dirs:
+            os.lchown(os.path.join(root, name), uid, gid)
+        for name in files:
+            os.lchown(os.path.join(root, name), uid, gid)
+
+
+def is_waydroid_desktop(filename: str) -> bool:
+    return filename == "Waydroid.desktop" or (
+        filename.startswith("waydroid.") and filename.endswith(".desktop")
+    )
+
+
+def cmd_arm(wipe_waydroid: bool, do_reboot: bool) -> int:
+    require_root()
+    write_pending(wipe_waydroid)
+    log(f"armed factory reset (wipe_waydroid={wipe_waydroid})")
+    if do_reboot:
+        log("rebooting system to perform factory reset...")
+        os.sync()
+        subprocess.run(["systemctl", "reboot"], check=True)
+    return 0
+
+
+def cmd_disarm() -> int:
+    require_root()
+    if os.path.exists(PENDING_PATH):
+        os.unlink(PENDING_PATH)
+        os.sync()
+        log("disarmed pending factory reset")
+    else:
+        log("no pending factory reset to disarm")
+    return 0
+
+
+def cmd_status() -> int:
+    if os.path.exists(PENDING_PATH):
+        try:
+            cfg = read_pending()
+        except Exception as exc:
+            print(f"pending=true error={exc}")
+            return 0
+        print(f"pending=true wipe_waydroid={str(cfg['wipe_waydroid']).lower()} version={cfg['version']}")
+    else:
+        print("pending=false")
+    return 0
+
+
+def perform_apply(wipe_waydroid: bool, dry_run: bool) -> None:
+    pw = pwd.getpwnam(TARGET_USER)
+    uid, gid = pw.pw_uid, pw.pw_gid
+
+    log(f"starting factory reset (wipe_waydroid={wipe_waydroid}, dry_run={dry_run})")
+
+    runonce_src = os.path.join(TARGET_HOME, ".runonce")
+    runonce_bak = os.path.join(PRESERVE_DIR, ".runonce")
+    has_runonce = os.path.lexists(runonce_src)
+
+    waydroid_src = os.path.join(TARGET_HOME, WAYDROID_DATA_REL)
+    waydroid_bak = os.path.join(PRESERVE_DIR, "waydroid")
+    preserve_waydroid = (not wipe_waydroid) and os.path.lexists(waydroid_src)
+
+    apps_src = os.path.join(TARGET_HOME, APPS_REL)
+    apps_bak = os.path.join(PRESERVE_DIR, "waydroid-apps")
+    waydroid_desktops = []
+    if not wipe_waydroid and os.path.isdir(apps_src):
+        for fname in sorted(os.listdir(apps_src)):
+            if is_waydroid_desktop(fname):
+                waydroid_desktops.append(fname)
+
+    # 1. Preserve critical items inside /home/droidian before wiping.
+    if dry_run:
+        log(f"[dry-run] preserve .runonce: {has_runonce}")
+        log(f"[dry-run] preserve waydroid data: {preserve_waydroid} ({waydroid_src})")
+        log(f"[dry-run] preserve waydroid desktop files: {len(waydroid_desktops)}")
+    else:
+        if os.path.lexists(PRESERVE_DIR):
+            shutil.rmtree(PRESERVE_DIR)
+        ensure_dir(PRESERVE_DIR, 0o700, 0, 0)
+        if has_runonce:
+            shutil.move(runonce_src, runonce_bak)
+        if preserve_waydroid:
+            shutil.move(waydroid_src, waydroid_bak)
+        if waydroid_desktops:
+            ensure_dir(apps_bak, 0o700, 0, 0)
+            for fname in waydroid_desktops:
+                shutil.move(os.path.join(apps_src, fname), os.path.join(apps_bak, fname))
+
+    # 2. Wipe all entries inside /home/droidian (keep /home/droidian itself).
+    removed_home = clear_directory(TARGET_HOME, dry_run)
+    log(f"{'would clear' if dry_run else 'cleared'} {removed_home} top-level entries from {TARGET_HOME}")
+
+    # 3. Recreate fresh /home/droidian skeleton and defaults.
+    copy_skel(SKEL_DIR, TARGET_HOME, dry_run)
+    for d in XDG_DIRS:
+        p = os.path.join(TARGET_HOME, d)
+        if dry_run:
+            log(f"[dry-run] would mkdir {p}")
+        else:
+            os.makedirs(p, exist_ok=True)
+            os.chmod(p, 0o755)
+
+    mtp_disable = os.path.join(TARGET_HOME, ".mtp_disable")
+    if dry_run:
+        log(f"[dry-run] would touch {mtp_disable} (0644)")
+    else:
+        with open(mtp_disable, "w", encoding="utf-8"):
+            pass
+        os.chmod(mtp_disable, 0o644)
+
+    if os.path.exists(AUTO_FREEZE_UNIT):
+        link_path = os.path.join(TARGET_HOME, AUTO_FREEZE_WANTS_REL)
+        if dry_run:
+            log(f"[dry-run] would symlink {link_path} -> {AUTO_FREEZE_UNIT}")
+        else:
+            os.makedirs(os.path.dirname(link_path), exist_ok=True)
+            os.symlink(AUTO_FREEZE_UNIT, link_path)
+
+    # chown -R BEFORE restoring .runonce and waydroid (preserves Android UIDs/GIDs!).
+    if dry_run:
+        log(f"[dry-run] would chown -R {TARGET_USER}:{TARGET_USER} {TARGET_HOME}")
+    else:
+        chown_recursive(TARGET_HOME, uid, gid)
+
+    # Restore .runonce (preserve its original ownership, e.g. droidian:root).
+    if has_runonce:
+        if dry_run:
+            log(f"[dry-run] would restore {runonce_src}")
+        else:
+            shutil.move(runonce_bak, runonce_src)
+
+    # Restore Waydroid data & desktop launchers if preserved.
+    if not wipe_waydroid:
+        if preserve_waydroid:
+            if dry_run:
+                log(f"[dry-run] would restore {waydroid_src} (ownership untouched)")
+            else:
+                local_dir = os.path.join(TARGET_HOME, ".local")
+                share_dir = os.path.join(TARGET_HOME, ".local/share")
+                ensure_dir(local_dir, 0o700, uid, gid)
+                ensure_dir(share_dir, 0o700, uid, gid)
+                shutil.move(waydroid_bak, waydroid_src)
+        if waydroid_desktops:
+            if dry_run:
+                log(f"[dry-run] would restore {len(waydroid_desktops)} Waydroid .desktop files")
+            else:
+                local_dir = os.path.join(TARGET_HOME, ".local")
+                share_dir = os.path.join(TARGET_HOME, ".local/share")
+                apps_dst = os.path.join(TARGET_HOME, APPS_REL)
+                ensure_dir(local_dir, 0o700, uid, gid)
+                ensure_dir(share_dir, 0o700, uid, gid)
+                ensure_dir(apps_dst, 0o700, uid, gid)
+                for fname in waydroid_desktops:
+                    dst = os.path.join(apps_dst, fname)
+                    shutil.move(os.path.join(apps_bak, fname), dst)
+                    os.chown(dst, uid, gid)
+
+    if not dry_run and os.path.lexists(PRESERVE_DIR):
+        shutil.rmtree(PRESERVE_DIR)
+
+    # 4. System user state: NetworkManager, Bluetooth, AccountsService.
+    removed_nm = clear_directory(NM_CONNECTIONS_DIR, dry_run)
+    if not dry_run and os.path.isdir(NM_CONNECTIONS_DIR):
+        os.chmod(NM_CONNECTIONS_DIR, 0o755)
+        os.chown(NM_CONNECTIONS_DIR, 0, 0)
+    log(f"{'would clear' if dry_run else 'cleared'} {removed_nm} entries from {NM_CONNECTIONS_DIR}")
+
+    removed_bt = clear_directory(BLUETOOTH_DIR, dry_run)
+    if not dry_run and os.path.isdir(BLUETOOTH_DIR):
+        os.chmod(BLUETOOTH_DIR, 0o700)
+        os.chown(BLUETOOTH_DIR, 0, 0)
+    log(f"{'would clear' if dry_run else 'cleared'} {removed_bt} entries from {BLUETOOTH_DIR}")
+
+    for acct_path in (ACCOUNTS_USER_FILE, ACCOUNTS_ICON_FILE):
+        if os.path.lexists(acct_path):
+            if dry_run:
+                log(f"[dry-run] would remove {acct_path}")
+            else:
+                remove_entry(acct_path)
+
+    # 5. Reset droidian password to default PIN.
+    if dry_run:
+        log(f"[dry-run] would reset {TARGET_USER} password to default PIN")
+    else:
+        subprocess.run(
+            ["chpasswd"],
+            input=f"{TARGET_USER}:{DEFAULT_PIN}\n",
+            text=True,
+            check=True,
+        )
+        log(f"reset {TARGET_USER} password to default PIN")
+
+    # Explicitly NOT touched:
+    # - Any raw block devices, EFS/modem/persist/GPT/boot slots
+    # - Hardware TrustZone fingerprints (protects Android Slot A lockscreen)
+    # - Android /data outside Droidian rootfs
+    # - /etc/default/berlin-rate and /usr/local/* system services
+    # - /var/lib/waydroid/* (images, overlay, waydroid.cfg, waydroid_base.prop)
+
+
+def cmd_apply(dry_run: bool) -> int:
+    if not dry_run:
+        require_root()
+        if not os.path.exists(PENDING_PATH):
+            log("no pending factory reset marker found; nothing to do")
+            return 0
+        cfg = read_pending()
+        wipe_waydroid = cfg["wipe_waydroid"]
+        try:
+            perform_apply(wipe_waydroid=wipe_waydroid, dry_run=False)
+        finally:
+            if os.path.exists(PENDING_PATH):
+                os.unlink(PENDING_PATH)
+            os.sync()
+        log("factory reset complete")
+        return 0
+
+    if os.path.exists(PENDING_PATH):
+        try:
+            cfg = read_pending()
+            wipe_waydroid = cfg["wipe_waydroid"]
+            log(f"[dry-run] using pending marker (wipe_waydroid={wipe_waydroid})")
+        except Exception as exc:
+            log(f"[dry-run] failed to read pending marker ({exc}); assuming wipe_waydroid=False")
+            wipe_waydroid = False
+    else:
+        wipe_waydroid = False
+        log("[dry-run] no pending marker found; simulating wipe_waydroid=False")
+
+    perform_apply(wipe_waydroid=wipe_waydroid, dry_run=True)
+    log("[dry-run] simulation complete (no changes made)")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Safe early-boot factory reset helper for Droidian (berlin)."
+    )
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--arm", action="store_true", help="Schedule factory reset on next boot")
+    mode.add_argument("--disarm", action="store_true", help="Cancel a scheduled factory reset")
+    mode.add_argument("--status", action="store_true", help="Show pending factory reset status")
+    mode.add_argument("--apply", action="store_true", help="Execute a pending factory reset")
+
+    parser.add_argument(
+        "--wipe-waydroid",
+        action="store_true",
+        help="With --arm: also wipe Waydroid user data (~/.local/share/waydroid)",
+    )
+    parser.add_argument(
+        "--reboot",
+        action="store_true",
+        help="With --arm: reboot immediately after arming",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="With --apply: print actions without modifying files",
+    )
+
+    args = parser.parse_args()
+    try:
+        if args.arm:
+            return cmd_arm(wipe_waydroid=args.wipe_waydroid, do_reboot=args.reboot)
+        if args.disarm:
+            return cmd_disarm()
+        if args.status:
+            return cmd_status()
+        if args.apply:
+            return cmd_apply(dry_run=args.dry_run)
+    except Exception as exc:
+        log(f"ERROR: {exc}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

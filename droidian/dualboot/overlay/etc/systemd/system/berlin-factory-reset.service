@@ -1,0 +1,15 @@
+[Unit]
+Description=Berlin Droidian Factory Reset (early boot)
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target shutdown.target phosh.service NetworkManager.service bluetooth.service systemd-user-sessions.service
+ConditionPathExists=/var/lib/berlin-factory-reset/pending
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/berlin-factory-reset --apply
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=sysinit.target

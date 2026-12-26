@@ -26,4 +26,15 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/berlin-slot-switch</annotate>
   </action>
+
+  <action id="org.berlin.zpupe.factory-reset">
+    <description>Factory reset Droidian</description>
+    <message>Authentication is required to perform a factory reset</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/berlin-factory-reset</annotate>
+  </action>
 </policyconfig>

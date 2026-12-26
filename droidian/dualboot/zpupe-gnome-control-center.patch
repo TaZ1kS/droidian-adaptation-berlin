@@ -194,10 +194,10 @@ index 8ec51ce..a65b004 100644
  
 diff --git c/panels/zpupe-special/cc-zpupe-special-panel.c w/panels/zpupe-special/cc-zpupe-special-panel.c
 new file mode 100644
-index 0000000..5126ed7
+index 0000000..7c35495
 --- /dev/null
 +++ w/panels/zpupe-special/cc-zpupe-special-panel.c
-@@ -0,0 +1,367 @@
+@@ -0,0 +1,477 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +
 +#include <config.h>
@@ -210,6 +210,7 @@ index 0000000..5126ed7
 +
 +#define UFS_BOOT_LUN_PATH "/sys/devices/platform/soc/1d84000.ufshc/attributes/boot_lun_enabled"
 +#define SLOT_SWITCH_BIN   "/usr/local/sbin/berlin-slot-switch"
++#define FACTORY_RESET_BIN "/usr/local/sbin/berlin-factory-reset"
 +
 +struct _CcZpupeSpecialPanel
 +{
@@ -218,10 +219,13 @@ index 0000000..5126ed7
 +  AdwNavigationView *navigation_view;
 +  AdwActionRow      *ab_switching_row;
 +  AdwActionRow      *rotation_button_menu_row;
++  AdwActionRow      *factory_reset_menu_row;
 +  AdwSwitchRow      *rotate_button_row;
++  AdwSwitchRow      *factory_reset_waydroid_row;
 +  AdwActionRow      *active_slot_row;
 +  AdwActionRow      *switch_slot_row;
 +  GtkButton         *switch_slot_button;
++  GtkButton         *factory_reset_button;
 +
 +  gboolean       updating_rotate_switch;
 +  gchar         *current_slot;
@@ -491,6 +495,107 @@ index 0000000..5126ed7
 +}
 +
 +static void
++on_factory_reset_menu_activated (CcZpupeSpecialPanel *self)
++{
++  gtk_widget_set_sensitive (GTK_WIDGET (self->factory_reset_button),
++                            g_file_test (FACTORY_RESET_BIN, G_FILE_TEST_IS_EXECUTABLE));
++  adw_navigation_view_push_by_tag (self->navigation_view, "factory-reset");
++}
++
++static void
++on_factory_reset_finished (GObject      *source,
++                           GAsyncResult *res,
++                           gpointer      user_data)
++{
++  CcZpupeSpecialPanel *self = CC_ZPUPE_SPECIAL_PANEL (user_data);
++  GSubprocess *proc = G_SUBPROCESS (source);
++  g_autoptr(GError) error = NULL;
++  g_autofree gchar *stdout_buf = NULL;
++  g_autofree gchar *stderr_buf = NULL;
++
++  gtk_widget_set_sensitive (GTK_WIDGET (self->factory_reset_button), TRUE);
++
++  if (!g_subprocess_communicate_utf8_finish (proc, res, &stdout_buf, &stderr_buf, &error))
++    {
++      show_error_dialog (self, "Factory reset failed",
++                         error ? error->message : "Unknown subprocess error");
++      return;
++    }
++
++  if (!g_subprocess_get_successful (proc))
++    {
++      const gchar *msg = (stderr_buf && *stderr_buf)
++                           ? stderr_buf
++                           : ((stdout_buf && *stdout_buf) ? stdout_buf : "Command exited with error");
++      show_error_dialog (self, "Factory reset failed", msg);
++    }
++}
++
++static void
++on_factory_reset_confirm_response (AdwAlertDialog      *dialog,
++                                   const gchar         *response,
++                                   CcZpupeSpecialPanel *self)
++{
++  g_autoptr(GError) error = NULL;
++  g_autoptr(GSubprocess) proc = NULL;
++  const gchar *argv[6];
++  int i = 0;
++
++  if (g_strcmp0 (response, "reset") != 0)
++    return;
++
++  argv[i++] = "pkexec";
++  argv[i++] = FACTORY_RESET_BIN;
++  argv[i++] = "--arm";
++  if (adw_switch_row_get_active (self->factory_reset_waydroid_row))
++    argv[i++] = "--wipe-waydroid";
++  argv[i++] = "--reboot";
++  argv[i++] = NULL;
++
++  gtk_widget_set_sensitive (GTK_WIDGET (self->factory_reset_button), FALSE);
++  proc = g_subprocess_newv (argv,
++                            G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE,
++                            &error);
++  if (proc == NULL)
++    {
++      gtk_widget_set_sensitive (GTK_WIDGET (self->factory_reset_button), TRUE);
++      show_error_dialog (self, "Factory reset failed",
++                         error ? error->message : "Unable to run pkexec");
++      return;
++    }
++
++  g_subprocess_communicate_utf8_async (proc,
++                                       NULL,
++                                       cc_panel_get_cancellable (CC_PANEL (self)),
++                                       on_factory_reset_finished,
++                                       self);
++}
++
++static void
++on_factory_reset_clicked (CcZpupeSpecialPanel *self)
++{
++  gboolean wipe_waydroid = adw_switch_row_get_active (self->factory_reset_waydroid_row);
++  const gchar *body = wipe_waydroid
++    ? "This will erase all Droidian user data, settings, saved Wi-Fi networks, Bluetooth devices, and Waydroid apps/data, reset the PIN to 1234, and reboot immediately. Android (Slot A) and hardware fingerprints will not be touched."
++    : "This will erase all Droidian user data, settings, saved Wi-Fi networks, and Bluetooth devices, reset the PIN to 1234, and reboot immediately. Waydroid data, Android (Slot A), and hardware fingerprints will be preserved.";
++  AdwDialog *dialog;
++
++  dialog = adw_alert_dialog_new ("Reset Droidian to factory defaults?", body);
++  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
++                                  "cancel", _("_Cancel"),
++                                  "reset", _("Reset and Reboot"),
++                                  NULL);
++  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog),
++                                            "reset",
++                                            ADW_RESPONSE_DESTRUCTIVE);
++  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "cancel");
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++
++  g_signal_connect (dialog, "response", G_CALLBACK (on_factory_reset_confirm_response), self);
++  adw_dialog_present (dialog, GTK_WIDGET (self));
++}
++
++static void
 +on_switch_slot_clicked (CcZpupeSpecialPanel *self)
 +{
 +  g_autofree gchar *heading = NULL;
@@ -546,15 +651,20 @@ index 0000000..5126ed7
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, navigation_view);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, ab_switching_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, rotation_button_menu_row);
++  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, factory_reset_menu_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, rotate_button_row);
++  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, factory_reset_waydroid_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, active_slot_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, switch_slot_row);
 +  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, switch_slot_button);
++  gtk_widget_class_bind_template_child (widget_class, CcZpupeSpecialPanel, factory_reset_button);
 +
 +  gtk_widget_class_bind_template_callback (widget_class, on_ab_switching_activated);
 +  gtk_widget_class_bind_template_callback (widget_class, on_rotation_button_menu_activated);
++  gtk_widget_class_bind_template_callback (widget_class, on_factory_reset_menu_activated);
 +  gtk_widget_class_bind_template_callback (widget_class, on_rotate_button_toggled);
 +  gtk_widget_class_bind_template_callback (widget_class, on_switch_slot_clicked);
++  gtk_widget_class_bind_template_callback (widget_class, on_factory_reset_clicked);
 +}
 +
 +static void
@@ -586,10 +696,10 @@ index 0000000..a846cae
 +G_END_DECLS
 diff --git c/panels/zpupe-special/cc-zpupe-special-panel.ui w/panels/zpupe-special/cc-zpupe-special-panel.ui
 new file mode 100644
-index 0000000..bd1a424
+index 0000000..265d49c
 --- /dev/null
 +++ w/panels/zpupe-special/cc-zpupe-special-panel.ui
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,196 @@
 +<?xml version="1.0" encoding="UTF-8"?>
 +<interface>
 +  <template class="CcZpupeSpecialPanel" parent="CcPanel">
@@ -629,6 +739,20 @@ index 0000000..bd1a424
 +                            <property name="activatable">True</property>
 +                            <property name="icon-name">object-rotate-right-symbolic</property>
 +                            <signal name="activated" handler="on_rotation_button_menu_activated" object="CcZpupeSpecialPanel" swapped="yes"/>
++                            <child type="suffix">
++                              <object class="GtkImage">
++                                <property name="icon-name">go-next-symbolic</property>
++                              </object>
++                            </child>
++                          </object>
++                        </child>
++                        <child>
++                          <object class="AdwActionRow" id="factory_reset_menu_row">
++                            <property name="title">Factory Reset</property>
++                            <property name="subtitle">Reset Droidian to default state</property>
++                            <property name="activatable">True</property>
++                            <property name="icon-name">edit-clear-all-symbolic</property>
++                            <signal name="activated" handler="on_factory_reset_menu_activated" object="CcZpupeSpecialPanel" swapped="yes"/>
 +                            <child type="suffix">
 +                              <object class="GtkImage">
 +                                <property name="icon-name">go-next-symbolic</property>
@@ -722,13 +846,59 @@ index 0000000..bd1a424
 +            </property>
 +          </object>
 +        </child>
++        <child>
++          <object class="AdwNavigationPage">
++            <property name="tag">factory-reset</property>
++            <property name="title">Factory Reset</property>
++            <property name="child">
++              <object class="AdwToolbarView">
++                <child type="top">
++                  <object class="AdwHeaderBar"/>
++                </child>
++                <property name="content">
++                  <object class="AdwPreferencesPage">
++                    <child>
++                      <object class="AdwPreferencesGroup">
++                        <property name="title">Factory Reset</property>
++                        <property name="description">Erase Droidian user data, settings, saved Wi-Fi networks, and Bluetooth devices, and reset the PIN to 1234. Android (Slot A) and hardware fingerprints are not affected.</property>
++                        <child>
++                          <object class="AdwSwitchRow" id="factory_reset_waydroid_row">
++                            <property name="title">Also wipe Waydroid data</property>
++                            <property name="subtitle">Erase Android apps and user data inside Waydroid</property>
++                            <property name="active">False</property>
++                          </object>
++                        </child>
++                        <child>
++                          <object class="AdwActionRow" id="factory_reset_action_row">
++                            <property name="title">Reset Droidian</property>
++                            <property name="subtitle">Device will reboot automatically to perform a clean reset</property>
++                            <child type="suffix">
++                              <object class="GtkButton" id="factory_reset_button">
++                                <property name="label">Factory Reset</property>
++                                <property name="valign">center</property>
++                                <signal name="clicked" handler="on_factory_reset_clicked" object="CcZpupeSpecialPanel" swapped="yes"/>
++                                <style>
++                                  <class name="destructive-action"/>
++                                </style>
++                              </object>
++                            </child>
++                          </object>
++                        </child>
++                      </object>
++                    </child>
++                  </object>
++                </property>
++              </object>
++            </property>
++          </object>
++        </child>
 +      </object>
 +    </property>
 +  </template>
 +</interface>
 diff --git c/panels/zpupe-special/gnome-zpupe-special-panel.desktop.in w/panels/zpupe-special/gnome-zpupe-special-panel.desktop.in
 new file mode 100644
-index 0000000..497f10b
+index 0000000..839de1e
 --- /dev/null
 +++ w/panels/zpupe-special/gnome-zpupe-special-panel.desktop.in
 @@ -0,0 +1,12 @@
@@ -743,7 +913,7 @@ index 0000000..497f10b
 +StartupNotify=true
 +Categories=GNOME;GTK;Settings;X-GNOME-Settings-Panel;X-GNOME-DevicesSettings;
 +OnlyShowIn=GNOME;Unity;
-+Keywords=slot;dualboot;ab;berlin;zpupe;special;reboot;
++Keywords=slot;dualboot;ab;berlin;zpupe;special;reboot;reset;factory;wipe;
 diff --git c/panels/zpupe-special/meson.build w/panels/zpupe-special/meson.build
 new file mode 100644
 index 0000000..45ebe20
