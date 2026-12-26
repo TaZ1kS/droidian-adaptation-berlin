@@ -1,0 +1,3 @@
+#!/vendor/bin/sh
+export LD_LIBRARY_PATH=/vendor/lib/qc2:/vendor_extra/qc2_lib
+exec /vendor_extra/bin/hw/vendor.qti.media.c2@1.0-service "$@"

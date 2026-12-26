@@ -1,0 +1,6 @@
+LIBC_U {
+    global:
+        memset_explicit;
+    local:
+        *;
+};

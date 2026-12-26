@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 0022
 
 # /dev is a plain tmpfs (not devtmpfs) on berlin dualboot.
 # Create loop-control, free loop nodes (skipping loop0, loop1, loop8..11),
@@ -24,6 +25,15 @@ if [ ! -e /dev/fuse ] && [ -r /sys/class/misc/fuse/dev ]; then
     IFS=: read -r maj min < /sys/class/misc/fuse/dev
     mknod -m 0666 /dev/fuse c "$maj" "$min"
 fi
+
+# Expose Qualcomm Venus V4L2 decoder/encoder nodes (video32=dec, video33=enc)
+# with 0666 so Waydroid's mediacodec (UID 1046) can open them.
+for v in video32 video33; do
+    if [ ! -e "/dev/${v}" ] && [ -r "/sys/class/video4linux/${v}/dev" ]; then
+        IFS=: read -r maj min < "/sys/class/video4linux/${v}/dev"
+        mknod -m 0666 "/dev/${v}" c "$maj" "$min"
+    fi
+done
 
 if [ -e /dev/binderfs/binder-control ]; then
     python3 - <<'PY'
@@ -63,6 +73,69 @@ if [ -f /etc/berlin-waydroid/vndk-whiteout-lib64.list ] && [ -d /vendor/lib64 ];
                 [ -n "$f" ] && rm -f "/run/berlin-waydroid-vendor/${arch}/${f}"
             done < "$list"
         done
+        mkdir -p -m 0755 /run/berlin-waydroid-vendor/qc2_lib
         mount -o remount,ro /run/berlin-waydroid-vendor 2>/dev/null || true
     fi
+fi
+
+# Sync Qualcomm Codec2 runtime configs from host /vendor/etc into Waydroid's
+# vendor overlay (avoids committing proprietary Qualcomm files) and merge
+# Waydroid's software codec <Include> lines so audio/sw video codecs keep working.
+if [ -d /var/lib/waydroid/overlay ] && [ -f /vendor/etc/media_codecs_yupik_v1.xml ]; then
+    WD_VETC="/var/lib/waydroid/overlay/vendor/etc"
+    mkdir -p -m 0755 "$WD_VETC/seccomp_policy" "$WD_VETC/media_yupik_v1" /var/lib/waydroid/overlay/vendor/firmware_mnt
+    for f in \
+        seccomp_policy/codec2.vendor.base-arm.policy \
+        seccomp_policy/codec2.vendor.ext-arm.policy \
+        video_system_specs.json \
+        media_yupik_v1/video_system_specs.json \
+        media_codecs_performance_yupik_v1.xml
+    do
+        src="/vendor/etc/${f}"
+        dst="${WD_VETC}/${f}"
+        if [ -f "$src" ] && ! cmp -s "$src" "$dst" 2>/dev/null; then
+            cp "$src" "$dst"
+            chmod 0644 "$dst"
+        fi
+    done
+    # Only generate media_codecs_yupik_v1.xml if missing or host XML is newer
+    dst_xml="$WD_VETC/media_codecs_yupik_v1.xml"
+    if [ ! -f "$dst_xml" ] || [ /vendor/etc/media_codecs_yupik_v1.xml -nt "$dst_xml" ]; then
+        python3 - <<'PY'
+with open("/vendor/etc/media_codecs_yupik_v1.xml", "r", encoding="utf-8") as f:
+    src = f.read()
+includes = (
+    '    <Include href="media_codecs_google_audio.xml" />\n'
+    '    <Include href="media_codecs_google_telephony.xml" />\n'
+    '    <Include href="media_codecs_google_video.xml" />\n'
+    '    <Include href="media_codecs_ffmpeg.xml" />\n'
+)
+out = src.replace("</MediaCodecs>", includes + "</MediaCodecs>", 1) if "media_codecs_google_audio.xml" not in src else src
+with open("/var/lib/waydroid/overlay/vendor/etc/media_codecs_yupik_v1.xml", "w", encoding="utf-8") as f:
+    f.write(out)
+PY
+        chmod 0644 "$dst_xml"
+    fi
+    # Ensure host libhidlbase inside media.hwcodec can locate QTI mapper@{3,4}.0
+    # via /vendor/lib/hw/ while pointing to /vendor_extra/lib/hw/ (allowed by sphal).
+    mkdir -p -m 0755 /var/lib/waydroid/overlay/vendor/lib/hw
+    for ver in 3.0 4.0; do
+        target="/vendor_extra/lib/hw/android.hardware.graphics.mapper@${ver}-impl-qti-display.so"
+        link="/var/lib/waydroid/overlay/vendor/lib/hw/android.hardware.graphics.mapper@${ver}-impl-qti-display.so"
+        if [ -f "/vendor/lib/hw/android.hardware.graphics.mapper@${ver}-impl-qti-display.so" ] && [ "$(readlink "$link" 2>/dev/null || true)" != "$target" ]; then
+            ln -sf "$target" "$link"
+        fi
+    done
+fi
+
+if [ -f /var/lib/waydroid/waydroid_base.prop ]; then
+    for prop in \
+        "vendor.media.target_variant=_yupik_v1" \
+        "ro.media.xml_variant.codecs=_yupik_v1" \
+        "ro.media.xml_variant.codecs_performance=_yupik_v1" \
+        "vendor.media.system.build_codename=13"
+    do
+        key="${prop%%=*}"
+        grep -q "^${key}=" /var/lib/waydroid/waydroid_base.prop || echo "$prop" >> /var/lib/waydroid/waydroid_base.prop
+    done
 fi
