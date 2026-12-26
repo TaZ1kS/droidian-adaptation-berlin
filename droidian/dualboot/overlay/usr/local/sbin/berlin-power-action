@@ -1,0 +1,26 @@
+#!/bin/sh
+set -u
+
+case "${1:-}" in
+    poweroff) sysrq_key=o ;;
+    reboot) sysrq_key=b ;;
+    *)
+        echo "Usage: $0 {poweroff|reboot}" >&2
+        exit 1
+        ;;
+esac
+
+sync
+
+if [ -w /proc/sys/kernel/sysrq ]; then
+    echo 1 > /proc/sys/kernel/sysrq 2>/dev/null || :
+fi
+
+echo s > /proc/sysrq-trigger 2>/dev/null || :
+sleep 1
+
+echo u > /proc/sysrq-trigger 2>/dev/null || :
+sleep 1
+
+echo "$sysrq_key" > /proc/sysrq-trigger 2>/dev/null || :
+sleep 5
