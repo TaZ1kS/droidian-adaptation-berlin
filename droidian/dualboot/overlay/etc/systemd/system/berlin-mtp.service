@@ -1,0 +1,17 @@
+[Unit]
+Description=Berlin uMTP-Responder (Droidian + Waydroid)
+Before=berlin-usb-gadget.service
+After=local-fs.target
+
+[Service]
+Type=simple
+User=droidian
+Group=droidian
+SupplementaryGroups=android_media_rw
+UMask=0002
+ExecStart=/usr/local/sbin/umtprd -conf /etc/umtprd/umtprd.conf
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

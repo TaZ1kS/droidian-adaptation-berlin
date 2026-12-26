@@ -1,0 +1,11 @@
+[Unit]
+Description=Berlin Composite USB Gadget (ACM + MTP + Waydroid ADB)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/berlin-usb-gadget.sh
+
+[Install]
+WantedBy=multi-user.target

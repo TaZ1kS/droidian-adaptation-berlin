@@ -1,0 +1,13 @@
+[Unit]
+Description=Berlin Waydroid ADB FunctionFS Bridge
+Before=berlin-usb-gadget.service
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/berlin-waydroid-adb-ffs
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
