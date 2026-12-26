@@ -5,7 +5,8 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/berlin-v30.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 : "${WLAN_MODULE:?Set WLAN_MODULE to the compatible wlan.ko}"
 : "${WCNSS_QCOM_CFG:?Set WCNSS_QCOM_CFG to the device Wi-Fi configuration}"
-image_dir="$repo/berlin/images"
+kernel_out="${KERNEL_OUT:-$repo/berlin/halium-kernel}"
+image_dir="${IMAGE_DIR:-$repo/berlin/images}"
 mkdir -p "$image_dir" "$stage/modules" "$stage/wifi-v26" "$stage/berlin-v29-overlay/usr/local/lib" "$stage/lib/firmware/wlan/qca_cld/qca6750"
 image="$image_dir/droidian-wifi-v30-source.img"
 ramdisk="$image_dir/droidian-wifi-v30-source.cpio.gz"
@@ -26,14 +27,14 @@ SUMS
 [[ $(modinfo -F vermagic "$stage/modules/wlan.ko") == '5.4.302-moto+ '* ]]
 "${CC_AARCH64:-aarch64-linux-gnu-gcc}" -shared -fPIC -O2 "$repo/droidian/berlin_rate.c" -ldl -o "$stage/berlin-v29-overlay/usr/local/lib/libberlin_rate.so"
 for pair in 'zram:zram.ko' 'msm_drm:msm_drm.ko'; do
-    name=${pair%%:*}; target=${pair#*:}; module=$(find "$repo/berlin/halium-kernel" -name "$name.ko" -print -quit); test -s "$module"; cp "$module" "$stage/$target"
+    name=${pair%%:*}; target=${pair#*:}; module=$(find "$kernel_out" -name "$name.ko" -print -quit); test -s "$module"; cp "$module" "$stage/$target"
 done
 for name in mmi_annotate mmi_info bm_adsp_ulog mmi_charger qti_glink_charger sensors_class mmi_relay touchscreen_mmi stmicro_mmi; do
-    module=$(find "$repo/berlin/halium-kernel" -name "$name.ko" -print -quit); test -s "$module"; cp "$module" "$stage/modules/"
+    module=$(find "$kernel_out" -name "$name.ko" -print -quit); test -s "$module"; cp "$module" "$stage/modules/"
 done
 (printf '\000\000\000\000'; cd "$stage"; find . -print0 | cpio --null -o --format=newc --owner=0:0 --quiet | gzip -n) > "$ramdisk"
 test "$(stat -c %s "$ramdisk")" -lt 67108864
 mkbootimg --header_version 3 --os_version 17.0.0 --os_patch_level 2026-11 \
-    --kernel "$repo/berlin/halium-kernel/arch/arm64/boot/Image" --ramdisk "$ramdisk" \
+    --kernel "$kernel_out/arch/arm64/boot/Image" --ramdisk "$ramdisk" \
     --cmdline 'rdinit=/berlin-init androidboot.init_rc=/graphics-init.rc msm_drm.dsi_display0=qcom,mdss_dsi_mot_csot_nt37701_667_1080x2400_dsc_cmd_v2:timing1' -o "$image"
 sha256sum "$image"

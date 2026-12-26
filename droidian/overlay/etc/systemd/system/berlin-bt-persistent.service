@@ -1,5 +1,5 @@
 [Unit]
-Description=Android Bluetooth HAL для Motorola Berlin
+Description=Android Bluetooth HAL for Motorola Berlin
 Requires=berlin-bt-setup.service
 After=berlin-bt-setup.service
 Before=bluebinder.service

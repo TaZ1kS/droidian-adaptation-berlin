@@ -2,13 +2,14 @@
 """Assemble verified Berlin development artifacts as a Debian package."""
 import hashlib
 import io
+import os
 from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
 
-BERLIN = Path(__file__).resolve().parents[2]
-OUTPUT = Path(__file__).with_name("berlin-fix_0.1_arm64.deb")
+BERLIN = Path(os.environ.get("BERLIN_WORK_DIR", str(Path(__file__).resolve().parents[2])))
+OUTPUT = Path(os.environ.get("OUT_DEB", str(Path(__file__).with_name("berlin-fix_0.1_arm64.deb"))))
 SOURCES = {
     "camera/mods/camera.ko": "usr/local/lib/berlin-camera/camera.ko",
     "camera/mods/wl2864c.ko": "usr/local/lib/berlin-camera/wl2864c.ko",
@@ -73,7 +74,7 @@ def check_manifest(group):
             relative = source[len(group) + 1:]
             digest = hashlib.sha256((base / relative).read_bytes()).hexdigest()
             if entries.get(relative) != digest:
-                raise ValueError(f"Контрольна сума не збігається: {source}")
+                raise ValueError(f"Checksum mismatch: {source}")
 
 
 def make_archive(path, files, symlinks=None):

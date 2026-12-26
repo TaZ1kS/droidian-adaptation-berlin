@@ -2,7 +2,7 @@
 import os,sys,hashlib,fcntl,struct,stat,runpy,re
 from pathlib import Path
 def require(ok):
-    if not ok: raise RuntimeError("Захист EFS не підтверджено")
+    if not ok: raise RuntimeError("EFS protection verification failed")
 wifi='/usr/lib/berlin/wifi.py'
 def sources():
     for path,h in [(wifi,'3bee3eab6af16cbd414b615bb81cb98d3ff1fad7178b1122175eac9b984b7805'),

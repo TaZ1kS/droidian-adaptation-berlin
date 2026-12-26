@@ -1,5 +1,5 @@
 [Unit]
-Description=Підготовка Bluetooth Motorola Berlin
+Description=Bluetooth setup for Motorola Berlin
 Requires=lxc@android.service berlin-efs-guard.service
 After=lxc@android.service berlin-efs-guard.service
 Before=berlin-bt-hal.service bluebinder.service

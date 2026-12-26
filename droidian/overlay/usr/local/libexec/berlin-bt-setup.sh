@@ -36,7 +36,7 @@ for name in btpower btfmslim ttyHS0; do
         sleep 1
         attempt=$((attempt + 1))
     done
-    [ -r "$info" ] || { echo "Пристрій $name не з’явився" >&2; exit 1; }
+    [ -r "$info" ] || { echo "Device $name did not appear" >&2; exit 1; }
     IFS=: read -r major minor < "$info"
     if [ ! -e "$path" ]; then mknod -m 0660 "$path" c "$major" "$minor"; fi
     chown 1002:1002 "$path"

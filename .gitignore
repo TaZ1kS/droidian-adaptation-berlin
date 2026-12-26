@@ -15,3 +15,10 @@ __pycache__/
 *.zip
 *.cpio.gz
 *.ko
+*.deb
+*.zst
+*.so
+*.o
+*.log
+*.tar.*
+/out/
