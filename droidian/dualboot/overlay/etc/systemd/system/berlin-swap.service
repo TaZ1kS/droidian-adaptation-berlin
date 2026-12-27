@@ -1,0 +1,12 @@
+[Unit]
+Description=Berlin ZRAM (4G) and Swapfile (8G) setup
+After=local-fs.target
+Before=waydroid-container.service phosh.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/berlin-swap-setup.sh
+
+[Install]
+WantedBy=multi-user.target
