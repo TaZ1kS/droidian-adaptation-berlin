@@ -13,6 +13,7 @@
   - `bt/README.md`
 - Безпека розділів: `PARTITION-SAFETY.md`
 - Публічний GitHub-репозиторій: `droidian-adaptation-berlin` (`TaZ1kS/droidian-adaptation-berlin`)
+- Фікси під конкретні додатки: `per-ap-guide.md`
 
 ---
 
@@ -358,6 +359,41 @@
   - Збережено кешування handle для обходу `rc == -30` у `libbiometry_fp_api.so` (під перемапленим `muid`).
 - **Перевірено на телефоні:** `berlin-fingerprint` та `droidian-fpd` — `active`, `libberlin_gk_fix.so` завантажено в `android.hardware.gatekeeper@1.0-service-qti`, `IGatekeeper/default` та `IBiometricsFingerprint/default` доступні через `binder-wait`, EFS `sdd/sdd14/sde12..14/sde2` (`ro=1 w=0 sec=0`), `sdf14` (`ro=0 w=0 sec=0`).
 - **Порядок налаштування відбитків у dual-boot (підтверджено на залізі):** на Qualcomm Keymaster 4.1 TA (`TA 4.558`) виклик `Gatekeeper::enroll()` змінює стан спільного апаратного RPMB навіть при `uid=32011`, тоді як щоденне завантаження та розблокування вже зареєстрованим відбитком (`authenticate()`) не змінюють RPMB. Тому правильний порядок налаштування: (1) зняти PIN/відбиток в Android → (2) зареєструвати відбитки в Droidian → (3) поставити PIN і відбиток в Android. Після цього обидві ОС без проблем перемикаються й розблоковуються своїми відбитками/PIN.
+
+### Waydroid: фонове аудіо, стабільність hwcomposer і GAPPS
+- **Фонове аудіо та автофриз (`berlin-waydroid-autofreeze.c`, `berlin-waydroid-container.py`, `berlin-waydroid-autofreeze.service`):**
+  - Event-driven моніторинг PulseAudio у поєднанні зі станом екрана (`SetDisplayAwake`) дозволяє контейнеру Waydroid відтворювати аудіо у фоні після перемикання на інший додаток або вимкнення екрана без передчасного заморожування.
+  - Автоматичний фриз спрацьовує через `15 с` простою після boot grace-періоду, а `Unfreeze` автоматично будить дисплей (`CanAutoFreeze` перевіряє відсутність активного аудіо).
+- **Стабільність hwcomposer (`berlin-hwc-inhibit-fix.c` → `libberlin_hwc_inhibit_fix.so`):**
+  - 3-секундний debounce для `idle_inhibitor` (фікс шторму інхібіторів на 4K відео).
+  - Виправлено краш `configureRpcThreadpool`, deadlock у `keyboard_handle_enter` (Watchdog) та UAF у `xdg_toplevel_handle_close`.
+- **GAPPS / 32-bit zygote (`berlin-readlink-fix.c`, `init.zygote64_32.rc`):**
+  - Обхід проблем 32-бітного zygote при використанні образу LineageOS GAPPS (`HALIUM_13`).
+- **Додатково:** сервіси `waydroid-notification-server.service` і `waydroid-notification-client.service` замасковані (`masked`).
+
+### Swap: 4 GiB ZRAM (`lz4`, prio 100) + 8 GiB `/swapfile` (prio 10)
+- **Проблема:** `Swap: 0` призводив до спрацьовування OOM-кілера (зокрема прибив `WebExtensions` у Firefox на ~2.75 GiB RAM).
+- **Рішення:**
+  - `droidian/dualboot/overlay/usr/local/libexec/berlin-swap-setup.sh`: завантажує `/usr/lib/berlin/zram.ko` (зібраний під `5.4.302-moto+`, оскільки `/vendor/lib/modules/zram.ko` має несумісний vermagic `5.4.302-moto-g8e2cde396d48`), вручну створює `/dev/zram0` через `mknod` за `/sys/block/zram0/dev` (оскільки udev не створює вузол автоматично на `tmpfs`), налаштовує `4 GiB` `lz4` (`prio 100`) і активує `/swapfile` (`8 GiB`, `prio 10`).
+  - `droidian/dualboot/overlay/etc/systemd/system/berlin-swap.service` (`enabled` і `active`).
+  - `droidian/dualboot/overlay/etc/sysctl.d/99-berlin-swap.conf`: `vm.swappiness=80`, `vm.page-cluster=0`.
+- **Перевірено на телефоні:** `/proc/swaps` показує `/dev/zram0` (`4194300` KiB, prio `100`) і `/swapfile` (`8388604` KiB, prio `10`), `lsmod` бачить `zram`, EFS `writes=0`.
+
+### Flatpak + апаратний Adreno 642L OpenGL ES
+- **1. Відсутній `/dev/full` (блокер `bwrap --dev /dev`):**
+  - `droidian/dualboot/overlay/etc/tmpfiles.d/99-berlin-dev-full.conf`: `c /dev/full 0666 root root - 1:7`.
+  - Застосовується через `systemd-tmpfiles --create` (і в boot-режимі `--prefix=/dev --create --boot`), повертає `ENOSPC` (`errno 28`).
+- **2. Витік `HYBRIS_EGLPLATFORM=null` із `phosh.service`:**
+  - `/etc/systemd/system/phosh.service.d/60-berlin-hybris.conf` (потрібний для `phoc`) передавав `HYBRIS_EGLPLATFORM=null` у сесію користувача та Flatpak.
+  - `droidian/dualboot/overlay/var/lib/flatpak/overrides/global`: виставляє `HYBRIS_EGLPLATFORM=wayland` та `EGL_PLATFORM=wayland` глобально для Flatpak без змін у `phosh.service`.
+- **3. Несумісність Desktop GL запитів та `glGetGraphicsResetStatus()` у `libhybris` + Adreno 642L:**
+  - `droidian/dualboot/overlay/usr/local/src/berlin-flatpak/berlin_egl_gles_fix.c` → `libberlin_egl_gles_fix.so` (встановлено в `/var/lib/flatpak/extension/org.freedesktop.Platform.GL.hybris/aarch64/1.4/lib64/` і `/usr/lib/aarch64-linux-gnu/`, підключено через `LD_PRELOAD` у `/usr/lib/flatpak-hybris/flatpak-hybris.sh`):
+    - `eglChooseConfig`: підміняє `EGL_OPENGL_BIT (0x08)` на `EGL_OPENGL_ES2_BIT (0x04)` (Adreno 642L через `libhybris` віддає 72 конфіги лише з `0x45`: `ES1|ES2|ES3`).
+    - `eglBindAPI`: fallback `EGL_OPENGL_API` → `EGL_OPENGL_ES_API`.
+    - `eglCreateContext`: прибирає десктопні атрибути й обмежує версію контексту до GLES 3.2 (фікс `0x3009` при запиті OpenGL `4.3`).
+    - `eglGetProcAddress`: перехоплює `glGetGraphicsResetStatus*` і повертає `0` (`GL_NO_ERROR`), бо `libhybris`/Adreno повертав сміттєве значення (`0x8450e680`), що викликало фейковий `QRhiGles2: Context is lost.`.
+    - Підтримує `BERLIN_EGL_TRACE=1` для діагностики; у штатному режимі без лог-спаму.
+- **Перевірено на телефоні:** `bwrap` повертає `BWRAP_OK`, `org.gnome.Calculator` та `io.github.kukuruzka165.materialgram` запускаються в Phosh на апаратному `Adreno 642L OpenGL ES 3.2` (`Renderer: [QRhi] (Window)`). Деталі по конкретних додатках — у `per-ap-guide.md`.
 
 ---
 
