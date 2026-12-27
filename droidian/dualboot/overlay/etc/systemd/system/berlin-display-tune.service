@@ -1,0 +1,12 @@
+[Unit]
+Description=Berlin 144Hz phoc A78 affinity and schedutil tuning
+After=berlin-cpu-governor.service phosh.service
+PartOf=phosh.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/berlin-display-tune.sh
+
+[Install]
+WantedBy=multi-user.target phosh.service
