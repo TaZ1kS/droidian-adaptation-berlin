@@ -1,0 +1,7 @@
+# Prevent Halium init crash-loop; QSEECom HIDL is not used on Droidian.
+service qseecom-service /vendor/bin/hw/vendor.qti.hardware.qseecom@1.0-service_HYBRIS_DISABLED
+    class hal
+    user system
+    group system drmrpc
+    disabled
+    override

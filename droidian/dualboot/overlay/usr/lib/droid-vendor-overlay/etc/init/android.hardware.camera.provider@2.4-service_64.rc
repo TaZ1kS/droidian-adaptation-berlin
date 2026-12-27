@@ -1,0 +1,7 @@
+# Managed with LD_PRELOAD shim by berlin-camera.service; prevent Halium init crash-loop.
+service vendor.camera-provider-2-4 /vendor/bin/hw/android.hardware.camera.provider@2.4-service_64_HYBRIS_DISABLED
+    class hal
+    user cameraserver
+    group audio camera input drmrpc
+    disabled
+    override

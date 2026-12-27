@@ -1,0 +1,7 @@
+# Managed by berlin-fingerprint.service; prevent duplicate Halium init crash-loop.
+service vendor.qseecomd /vendor/bin/qseecomd_HYBRIS_DISABLED
+    class core
+    user root
+    group root
+    disabled
+    override
