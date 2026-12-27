@@ -395,6 +395,13 @@
     - Підтримує `BERLIN_EGL_TRACE=1` для діагностики; у штатному режимі без лог-спаму.
 - **Перевірено на телефоні:** `bwrap` повертає `BWRAP_OK`, `org.gnome.Calculator` та `io.github.kukuruzka165.materialgram` запускаються в Phosh на апаратному `Adreno 642L OpenGL ES 3.2` (`Renderer: [QRhi] (Window)`). Деталі по конкретних додатках — у `per-ap-guide.md`.
 
+### On-screen keyboard (`phosh-osk-stub`): Ukrainian layout
+- **Cause:** `org.gnome.desktop.input-sources sources` contained `[('xkb', 'ua+winkeys'), ('xkb', 'us')]`. `phosh-osk-stub` 0.47.0 only bundles `/mobi/phosh/osk-stub/layouts/ua.json` (`layout-id: "ua"` in `/usr/share/phosh-osk-stub/layouts.json`), so it logged `Failed to load osk layout for xkb:ua+winkeys` and ignored the variant, leaving only `us`.
+- **Fix:**
+  - Set `gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'us'), ('xkb', 'ua')]"`.
+  - Installed `hunspell-uk` (`1:25.2.3-1`, `/usr/share/hunspell/uk_UA.{aff,dic}`) for Ukrainian completion.
+- **Verified:** `phosh-osk-stub` reloaded live (`Adding osk for layout 'xkb:ua'`, `Using 12x4 layout, 4 layers`), `hunspell-uk` files present, EFS `writes=0`.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
