@@ -1,0 +1,3 @@
+[Environment]
+HYBRIS_EGLPLATFORM=wayland
+EGL_PLATFORM=wayland
