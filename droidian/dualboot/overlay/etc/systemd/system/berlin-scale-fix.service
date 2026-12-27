@@ -1,0 +1,12 @@
+[Unit]
+Description=Ensure Berlin scale-freeze fix in libberlin_rate.so survives boot overlay
+After=local-fs.target
+Before=phosh.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/berlin-scale-fix-install.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target phosh.service
