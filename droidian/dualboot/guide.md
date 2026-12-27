@@ -438,6 +438,11 @@
   - Pixel verification (`zwlr_screencopy_manager_v1`, `135x300`, center 70% body): `gnome-software` (`uniq=1119 body_uniq=1041`), `gnome-clocks` (`uniq=201 body_uniq=143`), `gnome-control-center` (`uniq=188 body_uniq=134`), and Flatpak `org.gnome.Calculator` (`uniq=125 body_uniq=64`) all rendered cleanly.
   - Idle after scroll: panel `0.0 fps`, `gpuclk=315 MHz`, `scaling_min_freq=300000/691200/806400`, battery temp `27.0C`. Two `PowerSaveMode 1->0` cycles preserved `144.000000 Hz` (`vsync 6944444 ns`). `mmsd-tng.service` stayed `inactive` (`Result=exec-condition`, `NRestarts=0`), `NO_CRASH_DUMP`, and EFS `sdd`, `sdd14`, `sde12`, `sde13`, `sde14`, `sde2` remained `ro=1 w=0 sec=0`.
 
+### Session GUI relaunch and Polkit / `pkexec` authorization
+- **Cause:** `pkexec` (`-rwsr-xr-x root:root`), `polkit-agent-helper-1`, `polkitd`, `packagekit`, `sudo` membership, and the Phosh Polkit agent were all healthy, but restarting `gnome-software`, `gnome-clocks`, `chatty`, and `gnome-calls` directly from a root console placed them in root cgroup `0::/` (`sessionid=4294967295`). Without a login session, `polkitd` denied `org.freedesktop.packagekit.package-remove`, `system-sources-refresh`, and `org.freedesktop.Flatpak.app-uninstall`.
+- **Fix:** Always relaunch session GUI apps via `systemd-run --user` (helper: `droidian/dualboot/relaunch-user-apps.sh`) so they run inside `user@32011.service/app.slice/` with stock Debian/Droidian Polkit rules unchanged. Cold boot already launches these apps inside `user@32011.service`.
+- **Verified:** All 4 apps run inside `user@32011.service/app.slice/` with `GSK_RENDERER=gl`. `pkcheck` against `gnome-software` returned `rc=0` for `org.freedesktop.Flatpak.app-uninstall` and `org.freedesktop.packagekit.system-sources-refresh`, and triggered the Phosh password prompt (`rc=124` on 2s timeout) for `org.freedesktop.packagekit.package-remove --allow-user-interaction`. `mmsd-tng.service` stayed `inactive` (`Result=exec-condition`, `NRestarts=0`), and EFS `sdd`, `sdd14`, `sde12`, `sde13`, `sde14`, `sde2` remained `ro=1 w=0 sec=0`.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
