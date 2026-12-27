@@ -402,6 +402,37 @@
   - Installed `hunspell-uk` (`1:25.2.3-1`, `/usr/share/hunspell/uk_UA.{aff,dic}`) for Ukrainian completion.
 - **Verified:** `phosh-osk-stub` reloaded live (`Adding osk for layout 'xkb:ua'`, `Using 12x4 layout, 4 layers`), `hunspell-uk` files present, EFS `writes=0`.
 
+### Idle power, thermal, and daemon stability fixes
+- **Root causes:**
+  1. `berlin-wifi-autoconnect` spawned 2 `nmcli` subprocesses per second (7,200/hr), keeping `NetworkManager` (3.1% avg / 1.5% live), `dbus-daemon` (2.5% avg / 1.5% live), `polkitd` (0.5% live), and itself (0.3% avg / 0.5% live) active during idle.
+  2. Halium `lxc@android` init restarted 4 vendor services every 5s (~3,668 restarts in 77m, including 917 `vendor.keymaster-4-1` SIGABRT tombstones), even though `berlin-fingerprint.service` and `berlin-camera.service` already supervise those HALs.
+  3. `mmsd-tng.service` looped on SIGSEGV against placeholder config (`CarrierMMSC=http://mms.invalid`, `MMS_APN=apn.invalid`). Editing `~/.mms/modemmanager/mms` directly does not persist because `AutoProcessOnConnection=true` is rewritten while `chatty` is running.
+  4. `berlin-audio-persist.service` uses `BindsTo=user@32011.service lxc@android.service` with `WantedBy=multi-user.target`, so it remained `inactive` after a `user@32011.service` restart.
+- **Changes:**
+  - `droidian/overlay/usr/local/sbin/berlin-wifi-autoconnect`: event-driven GLib/Gio D-Bus listener on `org.freedesktop.NetworkManager` (`WirelessEnabled`, `ActiveConnection` on `wlan0`, `NameOwnerChanged`).
+  - `droidian/dualboot/overlay/usr/lib/droid-vendor-overlay/etc/init/{qseecomd.rc,vendor.qti.hardware.qseecom@1.0-service.rc,android.hardware.keymaster@4.1-service-qti.rc,android.hardware.camera.provider@2.4-service_64.rc}`: `disabled` + `override` + `*_HYBRIS_DISABLED` path suffix, matching `init.time_daemon_disabled.rc`.
+  - `droidian/dualboot/overlay/etc/systemd/user/mmsd-tng.service.d/10-berlin-no-invalid-mms.conf`: `ExecCondition` that skips launching `mmsd-tng` while placeholder `mms.invalid` or `apn.invalid` entries remain in `%h/.mms/modemmanager/mms`. Real carrier MMS configuration activates automatically; QMI WMS SMS is unaffected.
+  - `droidian/dualboot/overlay/etc/systemd/system/user@32011.service.d/50-berlin-audio-persist.conf`: adds `Wants=berlin-audio-persist.service` with no ordering cycles, so `berlin-audio-persist.service` recovers automatically after `user@32011.service` restarts.
+- **Verified metrics (USB charging):**
+  - Idle CPU: `us=1.9% sy=0.9% id=96.7%` -> `us=0.3-1.0% sy=0.7-1.7% id=96.8-98.5%`.
+  - Screen-off idle: `gpuclk=315 MHz`, `gpu_busy=0%`, battery current `+88.8 mA` (charging), battery temp `28.0C`, skin `27.0C`, CPU zones `34.1-36.8C`, GPU zones `34.5C`.
+  - `NetworkManager`, `dbus-daemon`, `polkitd`, `berlin-wifi-autoconnect` live CPU: `1.5% / 1.5% / 0.5% / 0.5%` -> `0.0% / 0.0% / 0.0% / 0.0%` (`berlin-wifi-autoconnect` used `241 ms` total over 25 min; radio off/on reconnected cleanly).
+  - Crash/restart journal rate: ~48/min plus tombstones and `mmsd-tng` SIGSEGV loop (`NRestarts=70`) -> `0` (`Result=exec-condition`, `NRestarts=0`, zero `crash_dump64`, zero OOM kills, only `lxc.payload.waydroid` frozen).
+  - Audio: `berlin-audio-persist.service` active with `sink.primary_output` and `source.primary_input` (`s16le 2ch 48000Hz`).
+  - Notes: `berlin-phosh-session` keeps `G_MESSAGES_DEBUG=all` (~3.1 MB in 13m in `/tmp/berlin-phoc.log`, left unchanged because `berlin-power-wake` uses it as fallback). Pre-existing unrelated failed units: `android_boot_completed.service`, `berlin-usb-gadget.service` (ACM fallback), `lxc-net.service`, `nfcd.service`.
+
+### 144Hz across Firefox, GTK 4, and DPMS wake
+- **Audit:**
+  - `phoc` / HWC2 / panel: `libberlin_rate.so` switches `cfg=0` (48Hz) to `cfg=1` (144Hz, `6944444 ns`). `wlr-randr` reports `1080x2400 px, 144.000000 Hz (current)` and `/sys/class/drm/sde-crtc-0/vsync_event` stays at `6.94 ms` (143.8-144.1 Hz) across `PowerSaveMode 1->0` wake cycles. `es2gears_wayland` reaches `142.7-143.8 fps`. Do not use `wlr-randr --output HWCOMPOSER-1 --off`, as it crashes `phoc`; use `PowerSaveMode` instead.
+  - Firefox 158.0.1: `/usr/lib/firefox/defaults/pref/hybris-gpu.js` set `layers.acceleration.disabled=true`, causing emulated Wayland frame callbacks at 16-20 ms (~60Hz) and limiting rAF to `48.9 fps` (`med=17.00 ms`).
+  - Host GTK 4.18.4: `/etc/profile.d/zz-gnome-vars.sh` forced `GSK_RENDERER=gl` (full-window `DrawingArea` `35.6-36.3 fps`) instead of `ngl` (`50.5-50.9 fps`, +43%).
+  - Flatpak / Qt6: `org.gnome.Calculator` and `io.github.kukuruzka165.materialgram` run on `org.gnome.Platform/aarch64/51` with hardware `Adreno 642L OpenGL ES 3.2`. `hwcomposer.waydroid.so` derives vsync dynamically from `wl_output.mode` `refresh_mHz` (`6944444 ns` at 144Hz).
+- **Changes:**
+  - `droidian/dualboot/overlay/usr/lib/firefox/defaults/pref/zz-berlin-144hz.js`: sets `layers.acceleration.disabled=false`, `gfx.webrender.all=true`, `widget.wayland.vsync.enabled=false`, `layout.frame_rate=144`.
+  - `droidian/overlay/usr/local/bin/rate-set`: keeps `pref("layout.frame_rate", ...)` in `zz-berlin-144hz.js` synchronized (`$hz`, or `-1` on `reset`).
+  - `droidian/dualboot/overlay/etc/profile.d/zzz-berlin-display.sh`: exports `GSK_RENDERER=ngl` without modifying `droidian-quirks-gnome` (takes effect on next session login).
+- **Verified:** Firefox rAF increased `48.9 -> 83.4-102.3 fps` (`med=17.00 -> 7.18-7.20 ms`) with panel `measured_fps` at `113.8 fps` during animation and `0.0 fps` at idle. Two `PowerSaveMode 1->0` cycles preserved `144.000000 Hz` (`vsync 6944444 ns`). Daily apps (`gnome-control-center` with `GSK_RENDERER=ngl`, `firefox`, `org.gnome.Calculator`, `io.github.kukuruzka165.materialgram`), `us`/`ua` OSK, Wi-Fi, LTE, sensors, camera, fingerprint, and frozen Waydroid passed. EFS `sdd`, `sdd14`, `sde12`, `sde13`, `sde14`, `sde2` remained `ro=1 w=0 sec=0`.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
