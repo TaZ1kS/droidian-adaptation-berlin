@@ -1,7 +1,7 @@
 [Unit]
 Description=Auto-freeze Waydroid when inactive or screen locked
 PartOf=graphical-session.target
-After=graphical-session.target
+After=graphical-session.target pulseaudio.service
 
 [Service]
 ExecStart=/usr/local/libexec/berlin-waydroid-autofreeze

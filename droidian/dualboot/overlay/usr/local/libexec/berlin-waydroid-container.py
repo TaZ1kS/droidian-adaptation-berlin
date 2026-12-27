@@ -4,13 +4,18 @@
 # (RAM-backed overlayfs of host Android 17 /vendor with overlapping VNDK v33
 # and /system libraries whited out).
 import os
+import subprocess
 import sys
+import time
 
 sys.path.insert(0, "/usr/lib/waydroid")
 
+import dbus.service
 import tools
+import tools.actions.container_manager as _container_manager
 import tools.config
 import tools.helpers.images as _images
+import tools.helpers.lxc as _lxc
 
 _FILTERED_VENDOR = "/run/berlin-waydroid-vendor"
 _orig_mount_rootfs = _images.mount_rootfs
@@ -52,6 +57,82 @@ def _berlin_mount_rootfs(args, images_dir, session):
 
 
 _images.mount_rootfs = _berlin_mount_rootfs
+
+
+class _BerlinDbusContainerManager(_container_manager.DbusContainerManager):
+    _boot_pid = None
+    _boot_completed_at = None
+    _display_asleep = False
+
+    @dbus.service.method("id.waydro.ContainerManager", in_signature='', out_signature='')
+    def Unfreeze(self):
+        super().Unfreeze()
+        if self._display_asleep:
+            self.SetDisplayAwake(True)
+
+    @dbus.service.method("id.waydro.ContainerManager", in_signature='', out_signature='b')
+    def CanAutoFreeze(self):
+        if _lxc.status(self.args) != "RUNNING":
+            return False
+        try:
+            pid = subprocess.check_output(
+                ["lxc-info", "-P", tools.config.defaults["lxc"], "-n", "waydroid", "-p", "-H"],
+                text=True,
+                timeout=2,
+            ).strip()
+            if not pid:
+                return False
+            if pid != self._boot_pid:
+                self._boot_pid = pid
+                self._boot_completed_at = None
+                self._display_asleep = False
+            if self._boot_completed_at is None:
+                out = subprocess.check_output(
+                    [
+                        "nsenter", "-t", pid, "-m", "-u", "-i", "-n", "-p", "-r", "--",
+                        "/system/bin/getprop", "sys.boot_completed",
+                    ],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2,
+                ).strip()
+                if out != "1":
+                    return False
+                self._boot_completed_at = time.monotonic()
+            return (time.monotonic() - self._boot_completed_at) >= 30.0
+        except Exception:
+            return False
+
+    @dbus.service.method("id.waydro.ContainerManager", in_signature='b', out_signature='b')
+    def SetDisplayAwake(self, awake):
+        if _lxc.status(self.args) != "RUNNING":
+            return False
+        try:
+            pid = subprocess.check_output(
+                ["lxc-info", "-P", tools.config.defaults["lxc"], "-n", "waydroid", "-p", "-H"],
+                text=True,
+                timeout=2,
+            ).strip()
+            if not pid:
+                return False
+            keycode = "224" if awake else "223"
+            rc = subprocess.call(
+                [
+                    "nsenter", "-t", pid, "-m", "-u", "-i", "-n", "-p", "-r", "--",
+                    "/system/bin/cmd", "input", "keyevent", keycode,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            )
+            if rc == 0:
+                self._display_asleep = (not bool(awake))
+            return rc == 0
+        except Exception:
+            return False
+
+
+_container_manager.DbusContainerManager = _BerlinDbusContainerManager
 
 if __name__ == "__main__":
     os.umask(0o0022)

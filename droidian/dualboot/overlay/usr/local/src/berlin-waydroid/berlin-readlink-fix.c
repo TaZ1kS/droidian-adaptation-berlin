@@ -6,6 +6,8 @@ typedef long ssize_t;
 extern int *__errno(void);
 
 #define AT_FDCWD (-100)
+
+#if defined(__aarch64__)
 #define SYS_readlinkat 78
 
 static inline long raw_readlinkat(int dirfd, const char *path, char *buf, size_t bufsiz) {
@@ -20,6 +22,24 @@ static inline long raw_readlinkat(int dirfd, const char *path, char *buf, size_t
                      : "memory");
     return x0;
 }
+#elif defined(__arm__)
+#define SYS_readlinkat 332
+
+static inline long raw_readlinkat(int dirfd, const char *path, char *buf, size_t bufsiz) {
+    register long r0 __asm__("r0") = (long)dirfd;
+    register long r1 __asm__("r1") = (long)path;
+    register long r2 __asm__("r2") = (long)buf;
+    register long r3 __asm__("r3") = (long)bufsiz;
+    register long r7 __asm__("r7") = SYS_readlinkat;
+    __asm__ volatile("svc #0"
+                     : "+r"(r0)
+                     : "r"(r1), "r"(r2), "r"(r3), "r"(r7)
+                     : "memory");
+    return r0;
+}
+#else
+#error "Unsupported architecture"
+#endif
 
 static ssize_t fix_readlinkat(int dirfd, const char *path, char *buf, size_t bufsiz) {
     long r = raw_readlinkat(dirfd, path, buf, bufsiz);
