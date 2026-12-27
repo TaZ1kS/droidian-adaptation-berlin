@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 conf=/etc/default/berlin-rate
+ff_pref=/usr/lib/firefox/defaults/pref/zz-berlin-144hz.js
 apply=0
 case "${1-}" in --apply) apply=1; shift;; esac
 arg=${1-status}; [ "$#" -eq 0 ] || shift
@@ -19,5 +20,11 @@ esac
 [ "$(id -u)" -eq 0 ] || { echo 'Run with sudo to change the setting'; exit 1; }
 tmp=$(mktemp /etc/default/.berlin-rate.XXXXXX); trap 'rm -f "$tmp"' EXIT HUP INT TERM
 printf 'BERLIN_REFRESH_HZ=%s\n' "$hz" > "$tmp"; chmod 644 "$tmp"; mv -f "$tmp" "$conf"; trap - EXIT HUP INT TERM
+if [ -f "$ff_pref" ]; then
+ ff_rate=${hz:--1}
+ ftmp=$(mktemp /usr/lib/firefox/defaults/pref/.zz-berlin-144hz.XXXXXX); trap 'rm -f "$ftmp"' EXIT HUP INT TERM
+ sed "s/^pref(\"layout\.frame_rate\", .*/pref(\"layout.frame_rate\", ${ff_rate});/" "$ff_pref" > "$ftmp"
+ chmod 644 "$ftmp"; mv -f "$ftmp" "$ff_pref"; trap - EXIT HUP INT TERM
+fi
 printf 'Saved: %s\n' "${hz:-system default}"
 if [ "$apply" -eq 1 ]; then systemctl reset-failed phosh; systemctl restart phosh; else echo 'Takes effect after restarting Phosh: sudo systemctl restart phosh'; fi
