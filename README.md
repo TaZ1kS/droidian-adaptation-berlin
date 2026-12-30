@@ -14,7 +14,8 @@ Working on hardware:
 - Display and touch, refresh rate switching (`48 / 60 / 90 / 120 / 144 Hz`)
 - Auto-brightness, auto-rotation, and proximity sensor via ADSP QMI (`berlin-sensors-proxy.py`)
 - Floating rotation suggestion button and Double-Tap to Wake (DT2W)
-- Goodix fingerprint scanner with Gatekeeper RPMB UID isolation (`gk_handle_fix.c`)
+- ADSP Moto Gestures (`berlin-moto-gestures.py`): Chop-Chop flashlight, Double Twist camera, and Lift to Wake
+- Goodix fingerprint scanner with Gatekeeper RPMB UID isolation (`gk_handle_fix.c`) and screen-off unlock (`berlin-fpd-unlockd.py`)
 - Speaker, earpiece, and Bluetooth HFP headset microphone audio (SLIMbus SCO bridge)
 - Wi-Fi, LTE mobile data, SMS, voice calls, and GPS
 - Waydroid (Android 13 container) with Adreno 642L GPU, Qualcomm Venus hardware video decoding, and auto-freeze on idle/lock

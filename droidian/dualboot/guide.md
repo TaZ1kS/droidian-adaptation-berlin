@@ -451,6 +451,27 @@
 - **Stale PulseAudio socket fix:** after a `phosh` restart, dead `/run/user/32011/pulse/{native,dbus-socket,pid}` files caused `/usr/lib/berlin-audio/start` (`[[ ! -e $XDG_RUNTIME_DIR/pulse/native ]]`) to loop for 60s and exit `1`. Added `droidian/dualboot/overlay/etc/systemd/system/berlin-audio-persist.service.d/10-berlin-clean-stale-pulse.conf` (`ExecStartPre` removes stale `native`, `dbus-socket`, and `pid` only when no `pulseaudio` process is running).
 - **Verified:** All 9 Mutter scales (`1.0`, `1.25`, `1.5`, `1.739`, `2.0`, `2.264`, `2.5`, `2.727`, `3.0`) switched cleanly with live frame updates (`33-53` frames in `0.6s` per step, `[berlin-scale] armed frame timer` logged 27 times), then restored `Scale: 3.000000` (`300%`) at `144.000000 Hz`. `berlin-scale-fix.service`, `berlin-display-tune.service`, `berlin-audio-persist.service`, and `phosh.service` are `active`; `sink.primary_output` and `source.primary_input` are present; `mmsd-tng.service` is `inactive` (`NRestarts=0`); `phoc` threads stay on `4-7` with `GSK_RENDERER=gl`; EFS `sdd`, `sdd14`, `sde12`, `sde13`, `sde14`, `sde2` remained `ro=1 w=0 sec=0`.
 
+### ADSP Moto Gestures (`berlin-moto-gestures`)
+- **Daemon:** `droidian/dualboot/overlay/usr/local/libexec/berlin-moto-gestures.py` (user service: `etc/systemd/user/berlin-moto-gestures.service`, enabled via `graphical-session.target.wants/`).
+- **Transport:** Non-root Python daemon subscribing directly to Qualcomm SSC (`AF_QIPCRTR`, QMI `SNS_CLIENT_SVC` = `400`) with automatic SUID resolution, on-change wakeup delivery, and reconnect backoff:
+  - `mot_chopchop`: double haptic pulse via `berlin-haptics-ff` + toggles PM8350C rear torch (`led:torch_0`, `led:torch_1`, `led:switch_2`) via `systemd-logind`.
+  - `mot_camgest`: double haptic pulse + wakes display if off + launches `droidian-camera` (cleans up hung `binder_thread_read` camera processes and turns off active torch first).
+  - `mot_ltv`: Lift to View silently wakes the display when `bl_power != 0`.
+
+### Screen-off fingerprint unlock (`berlin-fpd-unlockd`)
+- **Root causes:**
+  1. Stock `/usr/bin/fpd-unlockd` calls `org.droidian.fingerprint.Abort()` as soon as `IdleHint` becomes `true` (screen off) and does not start `Identify()` on lock.
+  2. `/usr/bin/droidian-fpd` runs an internal 30-second single-shot `QTimer` connected to `slot_cancelIdentify()`, stopping detection unless re-armed.
+  3. After 60s idle (`org.gnome.desktop.session idle-delay`), `phoc`'s `ext_idle_notifier_v1` fires `idled` and `gsd-power` enters blank mode. Waking solely via D-Bus `PowerSaveMode=0` + `UnlockSession` does **not** reset `ext_idle_notifier_v1`, causing `gsd-power` to immediately re-blank (`PowerSaveMode=3`) and re-lock the session (flickering loop).
+- **Changes:**
+  - `droidian/dualboot/overlay/usr/local/libexec/berlin-fpd-unlockd.py` and `droidian/dualboot/overlay/etc/systemd/user/fpd-unlockd.service.d/90-berlin-screenoff.conf` (`Environment=WAYLAND_DISPLAY=wayland-0`):
+    - Tracks only `org.freedesktop.login1.Session.LockedHint` (ignores `IdleHint`) and reads `/sys/class/backlight/panel0-backlight/bl_power` as the single screen-power check.
+    - Wakes the display and resets `ext_idle_notifier_v1` natively via Wayland `zwp_virtual_keyboard_v1` emitting `KEY_WAKEUP` (evdev `143` / `XF86WakeUp`), waits for `bl_power == 0` + `180 ms` settle, then calls `UnlockSession` (no `PowerSaveMode=1` toggling; `PowerSaveMode=0` is used only as a single 400 ms fallback if `KEY_WAKEUP` fails).
+    - Tracks `KEY_POWER` on `berlin-hwkeys-uinput` (fallback `qpnp_pon`) for smart lock cooldowns (`650 ms` after release / `600 ms` min post-release / `300 ms` idle lock), plus an `800 ms` `MIN_OFF_BEFORE_WAKE_MS` guard after lock.
+    - Re-arms `Identify()` in `60 ms` after `droidian-fpd`'s 30s timeout (fast `150 -> 300 -> 600 ms` retry on `rc=3`), refreshes `Identify()` on `PowerSaveMode` `0 -> non-0` while locked, backs off `30 s` on `ERROR_LOCKOUT`, and never interrupts `FPSTATE_ENROLLING`.
+    - Logs diagnostics (including `AcquisitionInfo`) to `~/.cache/fpd-unlockd-screenoff.log` (capped at 256 KB).
+- **Verified:** `py_compile` and `--self-test` passed (`17/17` scenarios); live `--test-wakeup` logged `Keycode 143 pressed. is_wakeup=1` in `/tmp/berlin-phoc.log`.
+
 ---
 
 ## 6. Швидкий чекліст перевірки після холодного старту
