@@ -1,0 +1,15 @@
+[Unit]
+Description=Motorola Edge 20 (berlin) ADSP Moto Gestures (Chop-Chop, Camera Twist, Lift to Wake)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u /usr/local/libexec/berlin-moto-gestures.py
+Restart=always
+RestartSec=3
+StandardOutput=append:/tmp/berlin-moto-gestures.log
+StandardError=inherit
+
+[Install]
+WantedBy=graphical-session.target
